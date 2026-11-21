@@ -1,0 +1,238 @@
+"""성경 웹앱 API — 개역한글(SQLite) + KJV(SQLite) 조회, 검색, 영어 단어 뜻
+로컬 서버(server.py)와 Vercel 함수(vercel/api/index.py)가 함께 씁니다. Python 표준 라이브러리만 사용.
+"""
+import json
+import os
+import random
+import re
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import parse_qs, quote
+
+# 데이터 위치: 기본은 이 파일이 있는 폴더, 환경변수 BIBLE_DATA_DIR 로 바꿀 수 있음(Vercel 배포용)
+BASE = Path(os.environ.get("BIBLE_DATA_DIR") or Path(__file__).resolve().parent)
+DB_PATH = BASE / "krv_bible.db"
+KJV_PATH = BASE / "kjv_bible.db"          # 영어(KJV) — build_kjv.py 로 생성
+HAS_EN = KJV_PATH.exists()
+# 쓰기 가능한 캐시 위치 (Vercel 은 /tmp 만 쓸 수 있음)
+CACHE_DIR = Path(os.environ.get("BIBLE_CACHE_DIR") or ("/tmp" if os.environ.get("VERCEL") else BASE))
+
+# 버전/라이선스 정보: meta.json(배포용, 작음)이 있으면 그것을, 없으면 krv_bible.json 에서 읽기
+_meta_file = BASE / "meta.json"
+_meta = json.loads((_meta_file if _meta_file.exists() else BASE / "krv_bible.json").read_text(encoding="utf-8"))
+META = {k: _meta[k] for k in ("version", "license", "attribution", "note", "stats")}
+META["english"] = "King James Version (KJV, 1769) · Public Domain" if HAS_EN else None
+del _meta, _meta_file
+
+
+def db():
+    conn = sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    if HAS_EN:  # 영어 DB를 'en' 이라는 이름으로 붙여서 JOIN 가능하게
+        conn.execute("ATTACH DATABASE ? AS en", (f"file:{KJV_PATH.as_posix()}?mode=ro",))
+    return conn
+
+
+def rows(cur):
+    return [dict(r) for r in cur.fetchall()]
+
+
+def api_meta(_q):
+    return META
+
+
+def api_books(_q):
+    with db() as c:
+        if HAS_EN:
+            return rows(c.execute(
+                "SELECT b.*, e.name AS name_en FROM books b "
+                "LEFT JOIN en.books e ON e.book_order=b.book_order ORDER BY b.book_order"))
+        return rows(c.execute("SELECT * FROM books ORDER BY book_order"))
+
+
+def api_chapter(q):
+    book = int(q.get("book", ["1"])[0])
+    chapter = int(q.get("chapter", ["1"])[0])
+    with db() as c:
+        b = c.execute("SELECT * FROM books WHERE book_order=?", (book,)).fetchone()
+        if not b:
+            return {"error": "book not found"}, 404
+        ko = {r["verse"]: r["text"] for r in c.execute(
+            "SELECT verse, text FROM verses WHERE book_order=? AND chapter=?", (book, chapter))}
+        en = {}
+        if HAS_EN:
+            en = {r["verse"]: r["text"] for r in c.execute(
+                "SELECT verse, text FROM en.verses WHERE book_order=? AND chapter=?", (book, chapter))}
+        if not ko:
+            return {"error": "chapter not found"}, 404
+        # 번역본마다 절 나눔이 조금 다른 곳이 있어 두 쪽 절 번호를 합쳐서 돌려줌
+        verses = [{"verse": n, "text": ko.get(n, ""), "en": en.get(n, "")} for n in sorted(set(ko) | set(en))]
+        return {"book": dict(b), "chapter": chapter, "verses": verses}
+
+
+def api_search(q):
+    term = q.get("q", [""])[0].strip()
+    if not term:
+        return {"total": 0, "results": [], "by_book": []}
+    testament = q.get("testament", [""])[0]
+    book = q.get("book", [""])[0]
+    page = max(1, int(q.get("page", ["1"])[0]))
+    size = 50
+    english = HAS_EN and any("a" <= ch.lower() <= "z" for ch in term)  # 영문자가 있으면 영어 본문 검색
+
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    where = [("e.text" if english else "v.text") + " LIKE ? ESCAPE '\\'"]
+    args = [f"%{escaped}%"]
+    if testament in ("구약", "신약"):
+        where.append("b.testament=?")
+        args.append(testament)
+    if book.isdigit():
+        where.append("b.book_order=?")
+        args.append(int(book))
+    w = " AND ".join(where)
+    if english:
+        base = ("FROM en.verses e JOIN books b ON b.book_order=e.book_order "
+                "LEFT JOIN verses v ON v.book_order=e.book_order AND v.chapter=e.chapter AND v.verse=e.verse "
+                f"WHERE {w}")
+        sel, order = "e.chapter, e.verse, COALESCE(v.text,'') AS text, e.text AS en", "e.id"
+    elif HAS_EN:
+        base = ("FROM verses v JOIN books b ON b.book_order=v.book_order "
+                "LEFT JOIN en.verses e ON e.book_order=v.book_order AND e.chapter=v.chapter AND e.verse=v.verse "
+                f"WHERE {w}")
+        sel, order = "v.chapter, v.verse, v.text, COALESCE(e.text,'') AS en", "v.id"
+    else:
+        base = f"FROM verses v JOIN books b ON b.book_order=v.book_order WHERE {w}"
+        sel, order = "v.chapter, v.verse, v.text, '' AS en", "v.id"
+
+    with db() as c:
+        total = c.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
+        results = rows(c.execute(
+            f"SELECT b.book_order, b.code, b.name, {sel} {base} "
+            f"ORDER BY {order} LIMIT ? OFFSET ?", args + [size, (page - 1) * size]))
+        by_book = rows(c.execute(
+            f"SELECT b.book_order, b.name, COUNT(*) AS n {base} "
+            f"GROUP BY b.book_order ORDER BY b.book_order", args))
+    return {"total": total, "page": page, "size": size, "lang": "en" if english else "ko",
+            "results": results, "by_book": by_book}
+
+
+VERSE_SQL = (
+    "SELECT b.book_order, b.code, b.name, v.chapter, v.verse, v.text, {en} AS en "
+    "FROM verses v JOIN books b ON b.book_order=v.book_order {join}")
+
+
+def _verse_sql():
+    if HAS_EN:
+        return VERSE_SQL.format(en="COALESCE(e.text,'')", join=(
+            "LEFT JOIN en.verses e ON e.book_order=v.book_order AND e.chapter=v.chapter AND e.verse=v.verse"))
+    return VERSE_SQL.format(en="''", join="")
+
+
+def api_verses(q):
+    """여러 구절 한 번에: /api/verses?refs=43:3:16,19:23:1"""
+    refs = []
+    for part in q.get("refs", [""])[0].split(",")[:100]:
+        bits = part.split(":")
+        if len(bits) == 3 and all(x.isdigit() for x in bits):
+            refs.append(tuple(int(x) for x in bits))
+    out = []
+    with db() as c:
+        for b, ch, v in refs:
+            r = c.execute(_verse_sql() + " WHERE v.book_order=? AND v.chapter=? AND v.verse=?", (b, ch, v)).fetchone()
+            if r:
+                out.append(dict(r))
+    return out
+
+
+def api_random(q):
+    maxlen = q.get("maxlen", [""])[0]
+    if maxlen.isdigit() and HAS_EN:  # 영어 공부용: 영어 본문이 짧은 구절 중에서 무작위
+        with db() as c:
+            r = c.execute(_verse_sql() + " WHERE length(e.text) BETWEEN 25 AND ? ORDER BY random() LIMIT 1",
+                          (int(maxlen),)).fetchone()
+            return dict(r)
+    with db() as c:
+        n = c.execute("SELECT MAX(id) FROM verses").fetchone()[0]
+        en_col = ", COALESCE(e.text,'') AS en" if HAS_EN else ", '' AS en"
+        en_join = ("LEFT JOIN en.verses e ON e.book_order=v.book_order AND e.chapter=v.chapter "
+                   "AND e.verse=v.verse ") if HAS_EN else ""
+        r = c.execute(
+            f"SELECT b.book_order, b.code, b.name, v.chapter, v.verse, v.text{en_col} "
+            f"FROM verses v JOIN books b ON b.book_order=v.book_order {en_join}WHERE v.id=?",
+            (random.randint(1, n),)).fetchone()
+        return dict(r)
+
+
+# ---------- 영어 단어 뜻 (영어공부 단어장용) ----------
+# 무료 번역 API MyMemory(키 없음, 하루 사용량 제한)로 한국어 뜻을 찾고, 찾은 뜻은 word_cache.db 에 저장해 다시 씁니다.
+WORD_CACHE = CACHE_DIR / "word_cache.db"
+WORD_RE = re.compile(r"^[a-z][a-z'\-]{0,29}$")
+
+
+def _word_cache():
+    conn = sqlite3.connect(WORD_CACHE)
+    conn.execute("CREATE TABLE IF NOT EXISTS meanings(word TEXT PRIMARY KEY, ko TEXT NOT NULL, at INTEGER)")
+    return conn
+
+
+def api_meaning(q):
+    word = q.get("w", [""])[0].strip().lower().replace("’", "'")
+    if not WORD_RE.match(word):
+        return {"error": "영어 단어가 아닙니다"}, 400
+    with _word_cache() as c:
+        row = c.execute("SELECT ko FROM meanings WHERE word=?", (word,)).fetchone()
+        if row:
+            return {"w": word, "ko": row[0], "cached": True}
+    url = f"https://api.mymemory.translated.net/get?q={quote(word)}&langpair=en|ko"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "BibleWebApp/1.0 (classroom)"})
+        with urllib.request.urlopen(req, timeout=12) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        return {"error": f"사전 서비스에 연결할 수 없습니다 ({e})"}, 502
+    if data.get("quotaFinished"):
+        return {"error": "오늘 무료 사전 사용량을 다 썼어요. 내일 다시 시도해 주세요."}, 429
+    # 대표 번역 + 비슷한 번역 몇 개 (짧고 신뢰도 높은 것만)
+    found = []
+    for t in [(data.get("responseData") or {}).get("translatedText", "")] + [
+            m.get("translation", "") for m in data.get("matches", []) if float(m.get("match") or 0) >= 0.85]:
+        t = re.sub(r"\s+", " ", t or "").strip(" .")
+        if t and t.lower() != word and len(t) <= 16 and not re.search(r"[A-Za-z]{3,}", t) and t not in found:
+            found.append(t)
+    ko = ", ".join(found[:3])
+    if not ko:
+        return {"w": word, "ko": "", "cached": False}
+    with _word_cache() as c:
+        c.execute("INSERT OR REPLACE INTO meanings VALUES (?, ?, ?)", (word, ko, int(time.time())))
+    return {"w": word, "ko": ko, "cached": False}
+
+
+ROUTES = {  # 주소 → 함수
+    "/api/meta": api_meta,
+    "/api/books": api_books,
+    "/api/chapter": api_chapter,
+    "/api/search": api_search,
+    "/api/random": api_random,
+    "/api/verses": api_verses,
+    "/api/meaning": api_meaning,
+}
+
+
+
+
+def handle(path, query):
+    """경로와 쿼리 문자열을 받아 (상태코드, JSON 바이트) 를 돌려줌. 로컬 서버와 Vercel 이 함께 씀."""
+    fn = ROUTES.get(path)
+    if not fn:
+        return 404, json.dumps({"error": "not found"}).encode("utf-8")
+    status = 200
+    try:
+        result = fn(parse_qs(query))
+        if isinstance(result, tuple):
+            result, status = result
+    except (ValueError, sqlite3.Error) as e:
+        result, status = {"error": str(e)}, 400
+    return status, json.dumps(result, ensure_ascii=False).encode("utf-8")

@@ -1,0 +1,17 @@
+# 삭제한 AI 그림 기능에서 만들어진 그림 (배포·공개하지 않음)
+static/drawings/
+
+# 실행 중 만들어지는 캐시
+word_cache.db
+__pycache__/
+*.pyc
+
+# Vercel CLI 연결 정보
+.vercel/
+vercel/.vercel/
+
+# 기타
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
