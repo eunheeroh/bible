@@ -682,3 +682,8 @@ document.addEventListener("keydown", (e) => {
   window.addEventListener("hashchange", route);
   route();
 })();
+
+// ---------- 앱 설치(PWA)·오프라인 ----------
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}

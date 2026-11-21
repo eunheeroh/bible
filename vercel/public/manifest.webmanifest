@@ -1,0 +1,24 @@
+{
+  "id": "/",
+  "name": "개역한글 성경",
+  "short_name": "성경",
+  "description": "개역한글 성경과 KJV 영어 성경을 읽고, 듣고, 검색하고, 영어 공부와 성경 지도·인물·역사를 탐험하는 앱",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f6eee2",
+  "theme_color": "#a8542a",
+  "categories": ["books", "education", "lifestyle"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "성경탐험", "short_name": "탐험", "url": "/#/atlas", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "영어공부", "short_name": "영어", "url": "/#/study", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

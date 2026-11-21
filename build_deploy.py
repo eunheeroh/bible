@@ -56,6 +56,9 @@ VERCEL_JSON = {
         {"source": "/api/:route", "destination": "/api/index?route=:route"}
     ],
     "headers": [
+        {"source": "/sw.js", "headers": [{"key": "Cache-Control", "value": "no-cache"}, {"key": "Service-Worker-Allowed", "value": "/"}]},
+        {"source": "/manifest.webmanifest", "headers": [{"key": "Content-Type", "value": "application/manifest+json"}]},
+        {"source": "/.well-known/assetlinks.json", "headers": [{"key": "Content-Type", "value": "application/json"}]},
         {"source": "/img/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=604800"}]},
         {"source": "/vendor/(.*)", "headers": [{"key": "Cache-Control", "value": "public, max-age=604800"}]}
     ]
@@ -160,9 +163,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 def main():
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    (OUT / "api").mkdir(parents=True)
+    # 폴더 자체는 두고 안의 내용만 비움 (다른 프로그램이 폴더를 열어 두어도 실패하지 않도록)
+    OUT.mkdir(exist_ok=True)
+    for child in OUT.iterdir():
+        if child.name == ".vercel":
+            continue
+        shutil.rmtree(child) if child.is_dir() else child.unlink()
+    (OUT / "api").mkdir()
     (OUT / "data").mkdir()
 
     # 화면 파일
