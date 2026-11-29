@@ -781,3 +781,25 @@ a.nav-btn { display: inline-flex; align-items: center; text-decoration: none; }
   .map-tools .label { display: none; }
   .story-track .atlas-detail { margin: 10px 0; }
 }
+
+/* ---------- 넘기기 방식: 클릭 / 자동 ---------- */
+.flipmode { display: inline-flex; align-items: center; gap: 8px; margin-left: 14px; font-family: "Noto Sans KR", sans-serif; }
+.fm-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; background: var(--panel); }
+.fm-btn { height: 32px; padding: 0 13px; border: 0; background: transparent; color: var(--ink); font-size: 13px; font-weight: 500; }
+.fm-btn + .fm-btn { border-left: 1px solid var(--line); }
+.fm-btn:hover:not(.on) { background: var(--hover); }
+.fm-btn.on { background: var(--accent); color: #fff; }
+.flipmode select {
+  height: 34px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 13px;
+}
+.fm-pause {
+  width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); font-size: 11px;
+}
+.fm-pause:hover { background: var(--hover); }
+.fm-pause.on { border-color: var(--accent); color: var(--accent); }
+.fm-bar { width: 54px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.fm-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s linear; }
+.flipmode [hidden] { display: none; }
+@media (max-width: 860px) { .flipmode { margin-left: 0; } }

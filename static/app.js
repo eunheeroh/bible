@@ -196,6 +196,17 @@ async function viewRead(b, c, v) {
       <button class="turn" data-d="-1" aria-label="이전 쪽">‹</button>
       <span class="folio" id="folio"></span>
       <button class="turn" data-d="1" aria-label="다음 쪽">›</button>
+      <span class="flipmode" role="group" aria-label="책장 넘기기 방식">
+        <span class="fm-seg">
+          <button class="fm-btn" data-m="click" title="버튼·화면 클릭·밀기로 직접 넘기기">클릭</button>
+          <button class="fm-btn" data-m="auto" title="정해진 시간마다 저절로 넘기기">자동</button>
+        </span>
+        <select id="flipSec" title="자동으로 넘기는 간격" aria-label="자동으로 넘기는 간격">
+          ${FLIP_SECS.map((s) => `<option value="${s}" ${s === flip.sec ? "selected" : ""}>${s < 60 ? s + "초" : s / 60 + "분"}</option>`).join("")}
+        </select>
+        <button class="fm-pause" id="flipPause" title="자동 넘기기 잠시 멈춤">❚❚</button>
+        <span class="fm-bar" id="flipBar" aria-hidden="true"><i></i></span>
+      </span>
       ${TTS_OK ? `<span class="tts">
         <button class="tts-play" id="ttsPlay" title="소리로 듣기">▶ 듣기</button>
         <button class="tts-stop" id="ttsStop" title="처음부터 다시 / 멈춤" hidden>■</button>
@@ -241,8 +252,15 @@ async function viewRead(b, c, v) {
       return;
     }
     const el = e.target.closest(".v");
-    if (!el || getSelection().toString()) return;
+    if (getSelection().toString()) return;
     if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6) return;   // 끌어서 넘긴 경우 무시
+    if (!el) {                                          // 구절 밖(여백)을 누르면 쪽 넘기기: 왼쪽은 이전, 오른쪽은 다음
+      if (!e.target.closest(".page")) return;
+      const r = bible.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width;
+      turnPage?.(x < (landscape ? 0.5 : 0.33) ? -1 : 1);
+      return;
+    }
     const n = +el.dataset.v;
     selNums.has(n) ? selNums.delete(n) : selNums.add(n);
     paintSel();
@@ -360,6 +378,7 @@ async function viewRead(b, c, v) {
     paintSel();
   };
   const updateFolio = (idx) => {
+    autoElapsed = 0;                                    // 쪽이 바뀌면 자동 넘기기 시간을 처음부터
     const l = landscape ? idx - (idx % 2) : idx;
     $("#folio").textContent = landscape ? `${l + 1} – ${Math.min(l + 2, total)}  /  ${total}쪽` : `${l + 1} / ${total}쪽`;
     main.querySelector('.turn[data-d="-1"]').disabled = l === 0 && !prev;
@@ -395,6 +414,48 @@ async function viewRead(b, c, v) {
     wheelLock = Date.now() + 700;
     turnPage((Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) > 0 ? 1 : -1);
   }, { passive: false });
+
+  // ----- 넘기기 방식: 클릭(직접) / 자동(정해진 시간마다) -----
+  // 자동일 때도 버튼·키·밀기로 직접 넘길 수 있고, 그러면 시간이 처음부터 다시 셈.
+  // 소리로 듣는 중(읽는 위치에 맞춰 넘어감), 메뉴를 연 동안, 구절을 고른 동안, 다른 창을 보는 동안은 쉼.
+  let autoElapsed = 0, autoPaused = false;
+  const TICK = 200;
+  const paintFlip = () => {
+    const auto = flip.mode === "auto";
+    main.querySelectorAll(".fm-btn").forEach((btn) => {
+      btn.classList.toggle("on", btn.dataset.m === flip.mode);
+      btn.setAttribute("aria-pressed", btn.dataset.m === flip.mode);
+    });
+    $("#flipSec").hidden = $("#flipPause").hidden = $("#flipBar").hidden = !auto;
+    $("#flipPause").textContent = autoPaused ? "▶" : "❚❚";
+    $("#flipPause").title = autoPaused ? "자동 넘기기 다시 시작" : "자동 넘기기 잠시 멈춤";
+    $("#flipPause").classList.toggle("on", autoPaused);
+    $("#flipBar i").style.width = auto ? Math.min(100, (autoElapsed / (flip.sec * 1000)) * 100) + "%" : "0";
+  };
+  main.querySelectorAll(".fm-btn").forEach((btn) => (btn.onclick = () => {
+    flip.mode = btn.dataset.m;
+    store.set("flipMode", flip.mode);
+    autoElapsed = 0; autoPaused = false;
+    paintFlip();
+    toast(flip.mode === "auto" ? `자동 넘기기 · ${$("#flipSec").selectedOptions[0].text}마다` : "클릭해서 넘기기");
+  }));
+  $("#flipSec").onchange = (e) => { flip.sec = +e.target.value; store.set("flipSec", flip.sec); autoElapsed = 0; paintFlip(); };
+  $("#flipPause").onclick = () => { autoPaused = !autoPaused; paintFlip(); };
+  stopAutoFlip();
+  autoFlipTimer = setInterval(() => {
+    if (flip.mode !== "auto" || autoPaused || !pf) return;
+    if (tts.on || menuTab || selNums.size || document.hidden || pf.getState?.() === "flipping") return;
+    autoElapsed += TICK;
+    if (autoElapsed >= flip.sec * 1000) {
+      autoElapsed = 0;
+      if (main.querySelector('.turn[data-d="1"]').disabled) {   // 성경 맨 끝
+        autoPaused = true;
+        toast("마지막 쪽입니다");
+      } else turnPage(1);                               // 장 끝이면 다음 장으로 이어서 넘어감
+    }
+    paintFlip();
+  }, TICK);
+  paintFlip();
 
   // ----- 소리로 듣기 -----
   // 읽는 구절을 표시하고, 그 구절이 있는 쪽으로 책장을 넘김. 장이 끝나면 다음 장으로 이어서 읽음.
@@ -485,6 +546,14 @@ async function viewRead(b, c, v) {
   main.scrollTop = 0;
 }
 let turnPage = null, relayout = null, openAtEnd = false, autoPlayNext = false;
+
+// ---------- 책장 넘기기 방식 (클릭 / 자동) ----------
+const FLIP_SECS = [10, 15, 20, 30, 45, 60, 90, 120];
+const flip = { mode: store.get("flipMode", "click"), sec: store.get("flipSec", 30) };
+if (!["click", "auto"].includes(flip.mode)) flip.mode = "click";
+if (!FLIP_SECS.includes(flip.sec)) flip.sec = 30;
+let autoFlipTimer = 0;
+function stopAutoFlip() { clearInterval(autoFlipTimer); autoFlipTimer = 0; }
 
 // ---------- 소리로 듣기 (브라우저 내장 음성: Web Speech API) ----------
 const TTS_OK = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
@@ -646,6 +715,7 @@ async function route() {
   closeWordPop?.();
   if (atlasMap) { atlasMap.remove(); atlasMap = null; }   // 지도 정리
   if (!autoPlayNext) ttsStop();                          // 다른 화면으로 가면 읽기 멈춤
+  stopAutoFlip();                                        // 자동 넘기기 타이머 정리 (읽기 화면이면 다시 켜짐)
   relayout = turnPage = null;
   const h = location.hash.slice(1) || "/";
   let m;
