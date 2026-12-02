@@ -424,7 +424,8 @@ async function viewStudy(params) {
       body.innerHTML = `
         <h2>내 단어장 <small>${list.length}개</small></h2>
         <p class="muted">성경을 읽다가 영어 단어를 누르면 ‘＋ 단어장’으로 저장할 수 있습니다. 뜻은 자동으로 찾아 적어 주고, 메모 칸에는 직접 적을 수 있어요.</p>
-        ${list.length ? `<div class="controls"><button class="btn" id="quizBtn">🃏 뜻 가리고 외우기</button></div>
+        ${list.length ? `<div class="controls"><button class="btn" id="quizBtn">🃏 뜻 가리고 외우기</button>
+          <button class="btn" id="xlsxBtn">📥 엑셀로 저장</button></div>
         <table class="word-table"><thead><tr><th>단어</th><th>뜻</th><th>내 메모</th><th></th></tr></thead><tbody>
         ${list.map((x, i) => `<tr>
           <td><b>${esc(x.w)}</b>${x.modern ? `<div class="sub">→ ${esc(x.modern)}</div>` : ""}${x.ref ? `<div class="sub">${esc(x.ref)}</div>` : ""}</td>
@@ -439,6 +440,10 @@ async function viewStudy(params) {
         const l = myWords(); l[+inp.dataset.i].note = inp.value; store.set("myWords", l);
       }));
       $("#quizBtn")?.addEventListener("click", () => body.classList.toggle("quiz"));
+      $("#xlsxBtn")?.addEventListener("click", () => saveXlsx(`영어 단어장 ${ymd()}.xlsx`, "영어 단어장",
+        [{ h: "번호", w: 6 }, { h: "단어", w: 16 }, { h: "현대 영어", w: 16 }, { h: "뜻", w: 32 }, { h: "구절", w: 18 },
+          { h: "내 메모", w: 32 }, { h: "저장한 날", w: 12 }],
+        myWords().map((w, i) => [i + 1, w.w, w.modern || "", w.ko || "", w.ref || "", w.note || "", w.at ? ymd(w.at) : ""])));
       fillMissing(list);
     };
     // 뜻이 비어 있는 단어는 하나씩 찾아서 채움 (예전에 저장한 단어 포함)

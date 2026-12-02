@@ -722,7 +722,8 @@ async function hebTabWords(body) {
     body.innerHTML = `
       <h2>내 히브리어 단어장 <small>${list.length}개</small></h2>
       <p class="muted">구절 읽기나 읽기 화면(히 모드)에서 낱말을 누르고 ‘＋ 단어장’으로 저장하세요.</p>
-      ${list.length ? `<div class="controls"><button class="btn" id="quizBtn">🃏 뜻 가리고 외우기</button></div>
+      ${list.length ? `<div class="controls"><button class="btn" id="quizBtn">🃏 뜻 가리고 외우기</button>
+        <button class="btn" id="xlsxBtn">📥 엑셀로 저장</button></div>
       <table class="word-table"><thead><tr><th>낱말</th><th>뜻</th><th>내 메모</th><th></th></tr></thead><tbody>
       ${list.map((x, i) => `<tr>
         <td><a class="heb hv-lemma" href="#/hebrew?tab=word&s=${x.s}">${esc(hebShow(x.lemma))}</a><div class="sub">${esc(hebHangul(x.lemma, x.s))}${x.ref ? " · " + esc(x.ref) : ""}</div></td>
@@ -732,6 +733,11 @@ async function hebTabWords(body) {
       </tbody></table>` : `<div class="empty-box">아직 저장한 낱말이 없습니다.<br><a href="#/hebrew?tab=verse&ref=19:23:1">시편 23:1</a>을 열고 낱말을 눌러 보세요.</div>`}`;
     body.querySelectorAll(".note").forEach((inp) => (inp.onchange = () => { const l = hebWords(); l[+inp.dataset.i].note = inp.value; store.set("hebWords", l); }));
     $("#quizBtn")?.addEventListener("click", () => body.classList.toggle("quiz"));
+    $("#xlsxBtn")?.addEventListener("click", () => saveXlsx(`히브리어 단어장 ${ymd()}.xlsx`, "히브리어 단어장",
+      [{ h: "번호", w: 6 }, { h: "히브리어", w: 16, rtl: true }, { h: "읽기(근사)", w: 14 }, { h: "뜻", w: 30 }, { h: "영어 뜻", w: 30 },
+        { h: "스트롱 번호", w: 11 }, { h: "구절", w: 18 }, { h: "내 메모", w: 30 }, { h: "저장한 날", w: 12 }],
+      hebWords().map((w, i) => [i + 1, hebClean(w.lemma).replace(HEB_ACCENT_RE, ""), hebHangul(w.lemma, w.s), w.ko || "", w.def || "",
+        w.s > 9000 ? "" : `H${w.s}`, w.ref || "", w.note || "", w.at ? ymd(w.at) : ""])));
   };
   draw();
   body.addEventListener("click", (e) => {
