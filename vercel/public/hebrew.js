@@ -245,6 +245,13 @@ function hebParts(w) {
     return { t, kind: "main", ...mm, strong: s, entry: e, gloss: hebMeaning(e) };
   });
 }
+// 신약(델리치 히브리어 번역) 낱말은 모음 없는 본문 → w[5] 구약에서 추정한 모음 붙인 꼴, w[6] 추정 방법
+// (0 못 찾음, 1 구약에 같은 철자, 2 접두어를 떼고 찾음, 3 사전형으로 추정). 읽기·조각 나누기에는 모음 붙인 꼴을 씀
+const hebIsNT = (w) => w.length > 5;
+const hebVoc = (w) => (hebIsNT(w) && w[5] ? [w[5], ...w.slice(1)] : w);
+const hebRead = (w) => (hebIsNT(w) && !w[5] ? "" : hebHangul(hebVoc(w)[0], w[2]));
+const HEB_NT_HOW = ["구약에서 찾지 못한 낱말", "구약에 같은 철자로 나오는 꼴", "접두어를 떼고 구약에서 찾음", "사전형으로 추정",
+  "동사 어근으로 추정"];
 const hebGlossLine = (parts) => parts.map((p) => p.gloss).filter(Boolean).join(" + ");
 const hebMainStrong = (parts) => parts.find((p) => p.kind === "main")?.strong || null;
 
@@ -291,27 +298,30 @@ function openHebPop(el, ref) {
   closeWordPop();
   let w;
   try { w = JSON.parse(el.dataset.w); } catch { return; }
-  const parts = hebParts(w);
+  const parts = hebParts(hebVoc(w));
   const main = parts.find((p) => p.kind === "main" && p.entry);
   const e = main?.entry;
+  const nt = hebIsNT(w), reading = hebRead(w);
   const pop = document.createElement("div");
   pop.className = "word-pop heb-pop";
   pop.innerHTML = `
     <div class="wp-head"><b class="heb">${esc(hebShow(w[0]))}</b>
       <button class="wp-say" title="소리 듣기">🔊</button>
       <button class="wp-close" aria-label="닫기">✕</button></div>
-    <div class="hp-read">읽기 <b>${esc(hebHangul(w[0], w[2]))}</b> <small>(근사)</small></div>
+    ${nt && w[5] ? `<div class="hp-read">모음 붙이면 <b class="heb">${esc(hebShow(w[5]))}</b> <small>(추정)</small></div>` : ""}
+    <div class="hp-read">읽기 <b>${esc(reading || "—")}</b> <small>${reading ? (nt ? "(추정·근사)" : "(근사)") : "(모음 정보 없음)"}</small></div>
+    ${nt ? `<div class="hp-nt">신약 히브리어 번역(델리치) · ${esc(HEB_NT_HOW[w[6]] || "")} — 뜻·문법은 추정이에요</div>` : ""}
     <div class="hp-parts">${parts.map((p) => `<div class="hp-part ${p.kind}">
         <span class="heb">${esc(hebShow(p.t))}</span>
         <span class="hp-g">${esc(p.kind === "main" ? (p.gloss || "—") : p.gloss)}</span>
         <small>${esc(p.kind === "prefix" ? p.name : p.long)}</small></div>`).join("")}</div>
     ${e ? `<div class="wp-gloss">
         <div><span class="tag">사전형</span> <span class="heb hp-lemma">${esc(e.lemma)}</span> <i>${esc(e.xlit || "")}</i>
-          · ${esc(hebPos(e.pos) || "")} · 구약 ${e.count.toLocaleString()}번</div>
+          · ${esc(hebPos(e.pos) || "")} · ${e.lang === "nt" ? "신약 낱말" : `구약 ${e.count.toLocaleString()}번`}</div>
         ${e.ko ? `<div class="ko"><b>${esc(e.ko)}</b></div>` : ""}
         <div class="ex">${esc((e.def || "").slice(0, 160))}</div></div>` : ""}
     <div class="wp-actions">
-      ${e ? `<button class="wp-save">＋ 단어장</button><a class="wp-dict" href="#/hebrew?tab=word&s=${main.strong}">자세히 →</a>` : ""}
+      ${e ? `<button class="wp-save">＋ 단어장</button>${e.lang === "nt" ? "" : `<a class="wp-dict" href="#/hebrew?tab=word&s=${main.strong}">자세히 →</a>`}` : ""}
     </div>`;
   document.body.appendChild(pop);
   const r = el.getBoundingClientRect();
@@ -339,6 +349,10 @@ const HEB_REFS = [
   ["19:150:6", "호흡이 있는 자마다"], ["20:1:7", "여호와를 경외함"], ["20:3:5", "마음을 다하여 신뢰하라"], ["21:1:2", "헛되고 헛되다"],
   ["23:40:31", "독수리 날개 치듯"], ["23:53:5", "그가 찔림은"], ["24:29:11", "평안이요 재앙이 아니니라"], ["25:3:22", "여호와의 인자"],
   ["33:6:8", "공의와 인자와 겸손"], ["35:2:4", "의인은 믿음으로"],
+  // 신약 — 델리치 히브리어 번역 (모음·뜻은 구약에서 추정)
+  ["40:6:9", "주기도문 — 하늘에 계신 우리 아버지"], ["40:5:3", "심령이 가난한 자"], ["43:1:1", "태초에 말씀이"],
+  ["43:3:16", "하나님이 세상을 이처럼"], ["43:14:6", "길이요 진리요 생명"], ["45:8:28", "모든 것이 합력하여"],
+  ["46:13:4", "사랑은 오래 참고"], ["50:4:13", "능력 주시는 자 안에서"],
 ];
 
 // ---------- 히브리어 공부 화면 ----------
@@ -365,9 +379,9 @@ async function viewHebrew(params) {
   const learned = Object.values(box).filter((n) => n >= 3).length;
   main.innerHTML = `<div class="wrap study heb-study">
     <div class="study-head">
-      <div class="eyebrow">Biblical Hebrew · Westminster Leningrad Codex</div>
+      <div class="eyebrow">Biblical Hebrew · Westminster Leningrad Codex${META?.hebrew_nt ? " · Delitzsch NT" : ""}</div>
       <h1>성경으로 히브리어 공부</h1>
-      <p>구약 원문을 낱말마다 뜻·읽기·문법과 함께 · 퀴즈로 익힌 낱말 ${learned}개 · 내 단어 ${hebWords().length}개</p>
+      <p>구약 원문${META?.hebrew_nt ? "과 신약 히브리어 번역" : ""}을 낱말마다 뜻·읽기·문법과 함께 · 퀴즈로 익힌 낱말 ${learned}개 · 내 단어 ${hebWords().length}개</p>
     </div>
     <nav class="study-tabs">${HEB_TABS.map(([k, label]) => `<a class="chip ${k === tab || (tab === "word" && k === "vocab") ? "active" : ""}" href="#/hebrew?tab=${k}">${label}${k === "words" && hebWords().length ? " " + hebWords().length : ""}</a>`).join("")}</nav>
     <section class="study-card" id="studyBody"><div class="loading">불러오는 중…</div></section>
@@ -484,8 +498,10 @@ async function hebTabVerse(body, params, link) {
       </div>
       ${verse ? `
       <div class="ref-line">${esc(hebRefLabel(b, c, v))}${verse.wlc ? ` <span class="best">히브리어 성경에서는 ${verse.wlc}절</span>` : ""}</div>
+      ${verse.nt ? `<p class="nt-note">신약은 그리스어로 쓰였어요. 이 본문은 <b>델리치(Franz Delitzsch)의 히브리어 번역</b>이고 원래 모음 부호가 없어요.
+        카드의 모음·읽기·뜻·문법은 구약에서 철자가 같은 낱말로 <b>추정</b>한 것이라 틀릴 수 있어요.</p>` : ""}
       <p class="heb heb-verse" data-ref="${esc(hebRefLabel(b, c, v))}">${hebVerseHtml(verse.words)}</p>
-      ${hebSet.reading ? `<p class="heb-reading" dir="rtl">${verse.words.map((w) => `<span>${esc(hebHangul(w[0], w[2]))}</span>`).join(" ")}</p>` : ""}
+      ${hebSet.reading ? `<p class="heb-reading" dir="rtl">${verse.words.map((w) => `<span>${esc(hebRead(w) || "·")}</span>`).join(" ")}</p>` : ""}
       <div class="controls">
         <button class="btn primary" id="hSay">🔊 듣기</button>
         <button class="btn" id="hHide">${hebSet.hideGloss ? "뜻 보이기" : "🙈 뜻 가리고 풀기"}</button>
@@ -494,10 +510,10 @@ async function hebTabVerse(body, params, link) {
       <div class="rtl-hint">읽는 순서 ← 오른쪽에서 왼쪽으로 · 낱말 카드를 누르면 자세히</div>
       <div class="ilin ${hebSet.hideGloss ? "hide-gloss" : ""}" data-ref="${esc(hebRefLabel(b, c, v))}">
         ${verse.words.map((w) => {
-          const parts = hebParts(w);
-          return `<div class="card hw" data-w="${hebWordAttr(w)}">
-            <div class="h heb">${esc(hebShow(w[0]))}</div>
-            ${hebSet.reading ? `<div class="r">${esc(hebHangul(w[0], w[2]))}</div>` : ""}
+          const parts = hebParts(hebVoc(w));
+          return `<div class="card hw ${hebIsNT(w) && !w[5] ? "unknown" : ""}" data-w="${hebWordAttr(w)}">
+            <div class="h heb">${esc(hebShow(hebVoc(w)[0]))}</div>
+            ${hebSet.reading ? `<div class="r">${esc(hebRead(w) || "—")}</div>` : ""}
             <div class="g">${esc(hebGlossLine(parts) || "—")}</div>
             <div class="m">${esc(parts.map((p) => p.short).filter(Boolean).join(" + "))}</div></div>`;
         }).join("")}
@@ -505,12 +521,12 @@ async function hebTabVerse(body, params, link) {
       <p class="ko-small mt">${esc(verse.text)}</p>
       ${verse.en ? `<p class="en-small">${esc(verse.en)} <span class="muted">(KJV)</span></p>` : ""}
       <a class="read-link" href="#/read/${b}/${c}/${v}?lang=he">📖 읽기 화면에서 앞뒤 문맥을 히브리어로 읽기</a>`
-      : `<div class="empty-box">이 구절은 히브리어 본문이 없습니다. (히브리어 원문은 구약에만 있어요)</div>`}`;
+      : `<div class="empty-box">이 구절은 히브리어 본문이 없습니다.${b > 39 && !META?.hebrew_nt ? " (히브리어 원문은 구약에만 있어요)" : ""}</div>`}`;
     $("#hRefSel").onchange = (e) => (location.hash = link({ ref: e.target.value }));
     $("#hRefGo").onsubmit = (e) => {
       e.preventDefault();
       const r = parseRef(e.target.querySelector("input").value);
-      if (!r || r.b > 39) return toast("구약 구절을 적어 주세요 (예: 시 23:1, 창 1:1)");
+      if (!r || (r.b > 39 && !META?.hebrew_nt)) return toast("구약 구절을 적어 주세요 (예: 시 23:1, 창 1:1)");
       location.hash = link({ ref: `${r.b}:${r.c}:${r.v || 1}` });
     };
     if (!verse) return;

@@ -87,7 +87,7 @@ vercel --prod   # 실제 주소로 배포
 ## 구조
 - `public/` 화면(HTML/CSS/JS, 이미지, 라이브러리)
 - `api/index.py` 모든 `/api/*` 요청을 처리하는 파이썬 함수 (표준 라이브러리만 사용, requirements 불필요)
-- `data/` 성경 DB (읽기 전용): 개역한글, KJV, 히브리어 구약(OSHB)
+- `data/` 성경 DB (읽기 전용): 개역한글, KJV, 히브리어 구약(OSHB)·신약(델리치 번역)
 - 단어 뜻 캐시는 서버리스 환경이라 `/tmp` 에 저장되어 함수가 다시 시작되면 사라집니다(뜻은 다시 찾아옴).
 
 ## 저작권·라이선스
@@ -106,11 +106,12 @@ NOTICES = """# 사용한 자료와 라이선스 (Third-party notices)
 | 책장 넘김 라이브러리 | StPageFlip (page-flip) 2.0.7 | MIT — `vendor/page-flip.LICENSE` |
 | 글꼴 | Noto Serif KR, Noto Sans KR (Google Fonts에서 불러옴) | SIL Open Font License 1.1 |
 | 히브리어 구약 본문 | Westminster Leningrad Codex — Open Scriptures Hebrew Bible(OSHB), github.com/openscriptures/morphhb | 본문은 **퍼블릭 도메인**. 원형(lemma)·문법(morphology) 분석은 **CC BY 4.0** — "Original work of the Open Scriptures Hebrew Bible available at https://github.com/openscriptures/morphhb" |
+| 히브리어 신약 번역 | Franz Delitzsch 히브리어 신약 번역 — eBible.org 'heb' (ebible.org/details.php?id=heb) | **퍼블릭 도메인**. 모음·원형·문법은 이 앱이 구약 데이터로 추정해 붙인 것 |
 | 히브리어 사전 | Strong's Hebrew Dictionary (1894) — OSHB HebrewLexicon의 HebrewStrong.xml, github.com/openscriptures/HebrewLexicon | 사전 본문은 **퍼블릭 도메인**, 파일은 **CC BY 4.0** (Open Scriptures Hebrew Bible Project) |
 | 히브리어 글꼴 | Noto Serif Hebrew (Google Fonts에서 불러옴) | SIL Open Font License 1.1 |
 | 영어 단어 뜻 | MyMemory (Translated srl) 무료 API — 실행 중 서버가 단어 하나씩 조회 | 서비스 이용약관 적용(재판매 금지, 무료 한도 하루 약 5,000자) |
 | 음성 읽기 | 브라우저 내장 Web Speech API | 사용자 기기의 음성 사용 |
-| 지도·인물·역사 설명, 고어 단어장, 히브리어 낱말 한국어 뜻(hebrew_glosses_ko.tsv)·문법 설명·한글 읽기 규칙 | 이 앱을 위해 새로 작성 | 앱 제작자 소유 |
+| 지도·인물·역사 설명, 고어 단어장, 히브리어 낱말 한국어 뜻(hebrew_glosses_ko.tsv, hebrew_nt_glosses_ko.tsv)·문법 설명·한글 읽기 규칙 | 이 앱을 위해 새로 작성 | 앱 제작자 소유 |
 """
 
 PAGEFLIP_LICENSE = """MIT License

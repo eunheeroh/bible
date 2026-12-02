@@ -191,6 +191,7 @@ def main():
                          w.get("pron") if w is not None else None, w.get("pos") if w is not None else None, lang,
                          text(meaning), text(usage), ko.get(num), counts.get(num, 0)))
     con.executemany("INSERT OR REPLACE INTO lexicon VALUES (?,?,?,?,?,?,?,?,?,?)", lex_rows)
+    build_nt(con, src, rows)
     con.commit()
     con.execute("VACUUM")
     nw = con.execute("SELECT COUNT(*) FROM words").fetchone()[0]
@@ -198,8 +199,264 @@ def main():
     nko = con.execute("SELECT COUNT(*) FROM lexicon WHERE ko IS NOT NULL").fetchone()[0]
     cov = con.execute("SELECT SUM(count) FROM lexicon WHERE ko IS NOT NULL").fetchone()[0] or 0
     con.close()
-    print(f"{OUT.name} 생성 완료: 39권 {nv:,}절, 낱말 {nw:,}개, 사전 {len(lex_rows):,}개 "
+    print(f"{OUT.name} 생성 완료: 구약 39권 {nv:,}절, 낱말 {nw:,}개, 사전 {len(lex_rows):,}개 "
           f"(한국어 뜻 {nko}개 = 본문 낱말의 {cov / nw:.0%})")
+
+
+# ---------- 신약: 델리치(Franz Delitzsch) 히브리어 번역 ----------
+# eBible.org 'heb' (Public Domain) 의 USFM. 모음 부호가 없는 본문이라, 낱말마다 구약 원문에서
+# 철자(자음)가 같은 낱말을 찾아 원형·문법·모음 붙인 꼴을 '추정'해 붙입니다.
+NT_URL = "https://ebible.org/Scriptures/heb_usfm.zip"
+NT_BOOKS = [  # (USFM 코드, 히브리어 이름, 한글 읽기) — book_order 40~66
+    ("MAT", "מַתַּי", "마타이"), ("MRK", "מַרְקוֹס", "마르코스"), ("LUK", "לוּקָס", "루카스"),
+    ("JHN", "יוֹחָנָן", "요하난"), ("ACT", "מַעֲשֵׂי הַשְּׁלִיחִים", "마아세 하셸리힘"),
+    ("ROM", "אֶל־הָרוֹמִיִּים", "엘 하로미임"), ("1CO", "אֶל־הַקּוֹרִנְתִּיִּים א", "엘 하코린티임 1"),
+    ("2CO", "אֶל־הַקּוֹרִנְתִּיִּים ב", "엘 하코린티임 2"), ("GAL", "אֶל־הַגָּלָטִיִּים", "엘 하갈라티임"),
+    ("EPH", "אֶל־הָאֶפֶסִיִּים", "엘 하에페시임"), ("PHP", "אֶל־הַפִּילִפִּיִּים", "엘 하필리피임"),
+    ("COL", "אֶל־הַקּוֹלָסִיִּים", "엘 하콜로시임"), ("1TH", "אֶל־הַתַּסְלוֹנִיקִים א", "엘 하테살로니킴 1"),
+    ("2TH", "אֶל־הַתַּסְלוֹנִיקִים ב", "엘 하테살로니킴 2"), ("1TI", "אֶל־טִימוֹתִיּוֹס א", "엘 티모티오스 1"),
+    ("2TI", "אֶל־טִימוֹתִיּוֹס ב", "엘 티모티오스 2"), ("TIT", "אֶל־טִיטוֹס", "엘 티토스"),
+    ("PHM", "אֶל־פִילִימוֹן", "엘 필리몬"), ("HEB", "אֶל־הָעִבְרִים", "엘 하이브림"),
+    ("JAS", "יַעֲקֹב", "야아코브"), ("1PE", "פֶּטְרוֹס א", "페트로스 1"), ("2PE", "פֶּטְרוֹס ב", "페트로스 2"),
+    ("1JN", "יוֹחָנָן א", "요하난 1"), ("2JN", "יוֹחָנָן ב", "요하난 2"), ("3JN", "יוֹחָנָן ג", "요하난 3"),
+    ("JUD", "יְהוּדָה", "예후다"), ("REV", "הַחִזָּיוֹן", "하히자욘"),
+]
+NT_MOVE = {(47, 13, 14): (47, 13, 13)}     # 개역한글은 고후 13:12~13 을 한 절로 합쳐 번호가 하나 적음
+POINTS_RE = re.compile(r"[֑-ׇ]")  # 모음·강세 부호 (마켑 ־ U+05BE, 소프 파숙 ׃ U+05C3 포함)
+ACCENT_RE = re.compile(r"[֑-ֽ֯׀׃ׅׄ]")   # 강세 부호만 (모음은 남김)
+# 접두어(붙여 쓰는 짧은 낱말): 글자 → (OSHB 원형 코드, 문법 코드, 모음 붙인 꼴)
+NT_PREFIX = {"ו": ("c", "C", "וְ"), "ה": ("d", "Td", "הַ"), "ב": ("b", "R", "בְּ"), "כ": ("k", "R", "כְּ"),
+             "ל": ("l", "R", "לְ"), "מ": ("m", "R", "מִ"), "ש": ("s", "Tr", "שֶׁ")}
+
+
+NT_SUFFIX = [  # (대명사 어미, 인칭 코드) — 긴 것부터. '' = 어미 없음
+    ("יכם", "2mp"), ("יהם", "3mp"), ("ינו", "1cp"), ("יהן", "3fp"), ("כם", "2mp"), ("הם", "3mp"), ("כן", "2fp"),
+    ("נו", "1cp"), ("יו", "3ms"), ("יך", "2ms"), ("ך", "2ms"), ("ם", "3mp"), ("ו", "3ms"), ("י", "1cs"),
+    ("", ""),
+]
+NT_GLOSS_TSV = ROOT / "hebrew_nt_glosses_ko.tsv"
+FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+def finals(s):
+    """끝 글자 꼴(ך ם ן ף ץ)을 보통 꼴로 — 어미를 뗀 뒤에도 사전형과 비교할 수 있게"""
+    return s.translate(FINALS)
+
+
+def nt_extra(con):
+    """hebrew_nt_glosses_ko.tsv: 구약에 없는 신약 낱말(9001~)을 사전에 넣고, 신약 철자 → 스트롱 번호 연결.
+    칸: 번호 · 사전형 · 신약 철자들(쉼표) · 품사 · 한국어 뜻"""
+    out = []
+    if not NT_GLOSS_TSV.exists():
+        return out
+    for line in NT_GLOSS_TSV.read_text(encoding="utf-8").splitlines():
+        p = [x.strip() for x in line.split("\t")]
+        if len(p) < 5 or not p[0].isdigit():
+            continue
+        num, lemma, stems, pos, ko = int(p[0]), p[1], [s.strip() for s in p[2].split(",") if s.strip()], p[3], p[4]
+        if num > 9000:
+            con.execute("INSERT OR REPLACE INTO lexicon(strong, lemma, pos, lang, def, usage, ko, count) "
+                        "VALUES (?,?,?,?,?,?,?,0)", (num, lemma, pos or None, "nt", "", "", ko))
+        elif ko:
+            con.execute("UPDATE lexicon SET ko=COALESCE(ko, ?) WHERE strong=?", (ko, num))
+        out.append((num, lemma, stems + ([cons(lemma)] if num > 9000 else [])))
+    return out
+
+
+def cons(s):
+    """자음만 (모음·강세·'/' 를 뺌)"""
+    return POINTS_RE.sub("", s).replace("/", "")
+
+
+def nt_verses(raw_zip, krv_refs):
+    """USFM → {(book_order, 장, 절): 본문}. 두 절을 합친 표시 ]b-a[ 는 지우고,
+    대괄호로 덧붙은 절 '[ (Romans 7:26) … ]' 은 개역한글에 그 절이 있으면 그 자리로, 없으면 앞 절에 이어 붙임"""
+    import io
+    import zipfile
+    codes = [b[0] for b in NT_BOOKS]
+    out = {}
+    with zipfile.ZipFile(io.BytesIO(raw_zip)) as z:
+        for name in z.namelist():
+            if not name.endswith(".usfm"):
+                continue
+            t = z.read(name).decode("utf-8-sig")
+            m = re.search(r"^\\id (\S+)", t, re.M)
+            if not m or m.group(1) not in codes:
+                continue
+            b = 40 + codes.index(m.group(1))
+            ch = 0
+            for line in t.splitlines():
+                cm = re.match(r"\\c (\d+)", line)
+                if cm:
+                    ch = int(cm.group(1))
+                    continue
+                vm = re.match(r"\\v (\d+)\S* (.*)", line)
+                if not vm:
+                    continue
+                vs, text = int(vm.group(1)), vm.group(2)
+                text = re.sub(r"\]\d+-\d+\[", " ", text)
+                extra = re.search(r"\[\s*\(([^)]*?)(\d+):(\d+)\)\s*(.*?)\]", text)
+                if extra:
+                    text = text[:extra.start()]
+                    ref = (b, int(extra.group(2)), int(extra.group(3)))
+                    if ref in krv_refs:
+                        out[ref] = extra.group(4)
+                    else:
+                        text += " " + extra.group(4)
+                key = NT_MOVE.get((b, ch, vs), (b, ch, vs))
+                if cons(text).strip() or key not in out:
+                    out[key] = (out.get(key, "") + " " + text).strip() if key in NT_MOVE.values() else text
+    return out
+
+
+def build_nt(con, src, ot_rows):
+    """신약 히브리어 번역을 nt_words 에 넣음 (구약과 같은 모양 + pointed, match 칸)"""
+    try:
+        raw = fetch(src, "heb_usfm.zip", NT_URL)
+    except Exception as e:  # 신약 없이도 구약은 쓸 수 있게
+        print("신약 히브리어 번역을 받지 못해 건너뜀:", e)
+        return
+    con.execute("""CREATE TABLE nt_words(
+      id INTEGER PRIMARY KEY, book_order INTEGER NOT NULL, chapter INTEGER NOT NULL, verse INTEGER NOT NULL,
+      word_no INTEGER NOT NULL,
+      text    TEXT NOT NULL,   -- 델리치 번역 본문 그대로(모음 없음). '/' 는 추정한 접두어·어미 경계
+      after   TEXT NOT NULL,   -- ' ' 띄어쓰기, '־' 막헤프, '׃' 절 끝
+      strong  INTEGER, lemma TEXT, morph TEXT,   -- 구약에서 철자가 같은 낱말로 추정한 원형·문법 (없으면 NULL)
+      pointed TEXT,            -- 추정한 모음 붙인 꼴 (구약에 나오는 꼴)
+      match   INTEGER NOT NULL -- 0 못 찾음, 1 구약에 같은 철자, 2 접두어를 떼고 찾음, 3 사전형으로, 4 동사 어근으로
+    )""")
+    con.execute("CREATE INDEX idx_nt_ref ON nt_words(book_order, chapter, verse)")
+    # 구약의 철자(자음) → 가장 많이 나오는 분석
+    stats = {}
+    for r in ot_rows:
+        k = cons(r[4])
+        if k:
+            stats.setdefault(k, Counter())[(r[4], r[6], r[7], r[8])] += 1
+    best = {k: c.most_common(1)[0][0] for k, c in stats.items()}
+
+    def analyse(tok):
+        hit = by_lexicon(tok, over, [("", "")], ("ים", "ות"))   # 신약 낱말 사전에 적은 철자가 먼저 (접두어·복수 어미만 뗌)
+        if hit:
+            return hit
+        if tok in best:
+            text, strong, lemma, morph = best[tok]
+            return [POINTS_RE.sub("", text), strong, lemma, morph, ACCENT_RE.sub("", text), 1]
+        # 접두어를 1~2개 떼고 찾기 (וְ, הַ, בְּ …)
+        for n in (1, 2):
+            pre, rest = tok[:n], tok[n:]
+            if len(rest) < 2 or not all(p in NT_PREFIX for p in pre) or rest not in best:
+                continue
+            if n == 2 and pre[0] not in "וש" and pre[1] != "ה":
+                continue
+            if pre[-1] == "ש" and rest[0] not in "בהכלמ":   # שׁ 는 שֶׁבַּ… 처럼 다른 접두어 앞에서만 (שאלים 오분석 방지)
+                continue
+            text, strong, lemma, morph = best[rest]
+            ps = [NT_PREFIX[p] for p in pre]
+            return ["/".join(list(pre) + [POINTS_RE.sub("", text)]), strong,
+                    "/".join([p[0] for p in ps] + [lemma or ""]),
+                    (morph or "H")[0] + "/".join([p[1] for p in ps] + [(morph or "H")[1:]]),
+                    "/".join([p[2] for p in ps] + [ACCENT_RE.sub("", text)]), 2]
+        return by_lexicon(tok, lex_key, NT_SUFFIX) or by_root(tok) or [tok, None, None, None, None, 0]
+
+    # 4단계: 동사 — 앞뒤에 붙는 글자(인칭·시제·어간 표시)를 떼고 세 글자 어근을 동사 사전과 맞춤
+    verb_key = {}
+    for strong, lemma, pos in con.execute("SELECT strong, lemma, pos FROM lexicon WHERE pos LIKE 'v%' ORDER BY count"):
+        k = finals(cons(lemma))
+        if len(k) == 3:
+            verb_key[k] = strong
+    pre_f = ["להת", "הת", "ית", "תת", "נת", "את", "מת", "לה", "ל", "י", "ת", "א", "נ", "ה", "מ", ""]
+    aff_f = ["תם", "תן", "נו", "תי", "ים", "ות", "הו", "ני", "ו", "ה", "ת", "י", "ם", "ן", ""]
+
+    def by_root(tok):
+        conj = "ו" if tok.startswith("ו") and len(tok) > 3 else ""
+        t = tok[len(conj):]
+        tries = []
+        for pf in pre_f:
+            for af in aff_f:
+                if t.startswith(pf) and t.endswith(af) and len(t) - len(pf) - len(af) >= 2:
+                    tries.append((len(pf) + len(af), pf, af, t[len(pf):len(t) - len(af)]))
+        for _, pf, af, core in sorted(tries, key=lambda x: x[0]):
+            cands = [core]
+            if len(core) == 4 and core[2] in "יו":
+                cands.append(core[:2] + core[3])          # 히필 י, 분사 ו (מזהיר → זהר)
+            if len(core) == 4 and core[1] == "ו":
+                cands.append(core[0] + core[2:])          # 칼 분사 (שומר → שמר)
+            if len(core) == 2:
+                cands += [core + "ה", "נ" + core, core[0] + "ו" + core[1], "י" + core]   # 약동사
+            for k in cands:
+                s = verb_key.get(finals(k))
+                if s:
+                    segs = ([conj] if conj else []) + [t]
+                    return ["/".join(segs), s, "/".join((["c"] if conj else []) + [str(s)]),
+                            "H" + "/".join((["C"] if conj else []) + ["V"]), None, 4]
+        return None
+
+    # 3단계: 접두어·어미를 떼고 사전형(구약 사전 + 신약 낱말 사전)과 맞춰 봄. 문법은 어미만 표시
+    lex_key = {}
+    for strong, lemma, count in con.execute("SELECT strong, lemma, count FROM lexicon ORDER BY count"):
+        k = finals(cons(lemma))
+        if k:
+            lex_key[k] = (strong, lemma)            # 같은 철자면 많이 나오는 낱말이 이김
+    over = {}
+    for strong, lemma, stems in nt_extra(con):
+        for k in stems:
+            over[finals(k)] = (strong, lemma)
+    lex_key.update(over)
+
+    def by_lexicon(tok, table, suffixes, plurals=("ים", "ות", "י")):
+        for npre in (0, 1, 2):
+            pre, rest = tok[:npre], tok[npre:]
+            if not all(p in NT_PREFIX for p in pre) or (npre == 2 and pre[0] not in "וש" and pre[1] != "ה"):
+                continue
+            if pre and pre[-1] == "ש" and rest[:1] not in tuple("בהכלמ"):
+                continue
+            for suf, code in suffixes:
+                if not rest.endswith(suf) or len(rest) - len(suf) < 2:
+                    continue
+                base = rest[:len(rest) - len(suf)] if suf else rest
+                pls = [(base[:-len(pl)], pl) for pl in plurals if base.endswith(pl)]
+                for b2, plural in [(base, ""), *pls]:
+                    hits = [b2 + "י", b2] if plural == "ים" else [b2]   # הצדוקים → צדוקי (…사람)
+                    if b2.endswith("ת") and plurals:
+                        hits.append(b2[:-1] + "ה")        # אמונת־ → אמונה
+                    for h in hits:
+                        e = table.get(finals(h))
+                        if not e or len(h) < 2:
+                            continue
+                        strong, lemma = e
+                        ps = [NT_PREFIX[p] for p in pre]
+                        segs = list(pre) + [rest[:len(rest) - len(suf)] if suf else rest] + ([suf] if code else [])
+                        morph = "H" + "/".join([p[1] for p in ps] + ["X"] + (["Sp" + code] if code else []))
+                        lem = "/".join([p[0] for p in ps] + [str(strong)])
+                        pointed = None
+                        if not suf and not plural and h == b2 and finals(cons(lemma)) == finals(h):
+                            pointed = "/".join([p[2] for p in ps] + [lemma])
+                        return ["/".join(segs), strong, lem, morph, pointed, 3]
+        return None
+
+    krv = sqlite3.connect(ROOT / "krv_bible.db")
+    krv_refs = set(krv.execute("SELECT book_order, chapter, verse FROM verses WHERE book_order>=40").fetchall())
+    krv.close()
+    verses = nt_verses(raw, krv_refs)
+    for i, (code, name_he, name_ko) in enumerate(NT_BOOKS):
+        con.execute("INSERT INTO books VALUES (?,?,?,?)", (40 + i, code, name_he, name_ko))
+    rows, cache = [], {}
+    for (b, ch, vs) in sorted(verses):
+        text = verses[(b, ch, vs)]
+        toks = re.findall(r"([א-ת'׳]+)([^א-ת'׳]*)", POINTS_RE.sub(
+            lambda m: m.group(0) if m.group(0) in "־׃" else "", text))
+        for n, (tok, sep) in enumerate(toks, 1):
+            after = "׃" if "׃" in sep else "־" if "־" in sep else " "
+            if tok not in cache:
+                cache[tok] = analyse(tok)
+            a = cache[tok]
+            rows.append((b, ch, vs, n, a[0], after, a[1], a[2], a[3], a[4], a[5]))
+    con.executemany("INSERT INTO nt_words(book_order,chapter,verse,word_no,text,after,strong,lemma,morph,pointed,match) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+    hit = Counter(r[10] for r in rows)
+    print(f"신약 {len({r[:3] for r in rows}):,}절, 낱말 {len(rows):,}개 — 같은 철자 {hit[1] / len(rows):.0%}, "
+          f"접두어 뗌 {hit[2] / len(rows):.0%}, 사전형 {hit[3] / len(rows):.0%}, 동사 어근 {hit[4] / len(rows):.0%}, "
+          f"못 찾음 {hit[0] / len(rows):.1%}")
 
 
 if __name__ == "__main__":

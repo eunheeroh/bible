@@ -143,7 +143,7 @@ const footer = () => META ? `<footer class="site-footer"><div class="f-inner">
     <div class="f-meta">
       <p>${esc(META.attribution)} · ${esc(META.version)}<br>${esc(META.license)}</p>
       ${META.english ? `<p>English: ${esc(META.english)}</p>` : ""}
-      ${META.hebrew ? `<p>히브리어: ${esc(META.hebrew)}</p>` : ""}
+      ${META.hebrew ? `<p>히브리어: ${esc(META.hebrew)}${META.hebrew_nt ? `<br>${esc(META.hebrew_nt)}` : ""}</p>` : ""}
       <p>배경: David Roberts, “Jerusalem from the Mount of Olives” (1839) · The Cleveland Museum of Art · CC0</p>
     </div></div></footer>` : "";
 
@@ -167,7 +167,7 @@ async function viewHome() {
     ${META.english ? `<a class="study-promo" href="#/study"><span class="sp-icon">Aa</span>
       <span><b>성경으로 영어 공부</b><small>듣고 따라 말하기 · 받아쓰기 · 빈칸 채우기 · KJV 고어 단어장</small></span><span class="sp-go">→</span></a>` : ""}
     ${META.hebrew ? `<a class="study-promo heb-promo" href="#/hebrew"><span class="sp-icon">א</span>
-      <span><b>성경으로 히브리어 공부</b><small>알파벳 · 구약 원문 낱말별 뜻·읽기·문법 · 자주 나오는 단어 · 단어 퀴즈</small></span><span class="sp-go">→</span></a>` : ""}
+      <span><b>성경으로 히브리어 공부</b><small>알파벳 · 구약 원문${META.hebrew_nt ? "과 신약 히브리어 번역" : ""} 낱말별 뜻·읽기·문법 · 자주 나오는 단어 · 단어 퀴즈</small></span><span class="sp-go">→</span></a>` : ""}
     ${lastBook ? `<a class="continue" href="#/read/${last.b}/${last.c}"><span>이어 읽기</span><b>${esc(lastBook.name)} ${last.c}장 →</b></a>` : ""}
     <div class="section-title"><span>구약</span><span>39권</span></div><div class="book-grid">${grid("구약")}</div>
     <div class="section-title"><span>신약</span><span>27권</span></div><div class="book-grid">${grid("신약")}</div>
@@ -183,7 +183,7 @@ async function viewRead(b, c, v) {
   renderMenu();
 
   const heMode = lang === "he" && !!META?.hebrew;
-  const heOn = heMode && book.testament === "구약";
+  const heOn = heMode && (book.testament === "구약" || !!META.hebrew_nt);   // 신약은 델리치 히브리어 번역
   const [data, heb] = await Promise.all([
     api(`/api/chapter?book=${b}&chapter=${c}`),
     heOn ? api(`/api/hebrew?book=${b}&chapter=${c}`).catch(() => null) : null,
@@ -205,7 +205,7 @@ async function viewRead(b, c, v) {
 
   main.innerHTML = `<div class="wrap wide">
     <div class="reader-head">
-      <div class="eyebrow">${book.testament}${(lang === "en" || lang === "both") && book.name_en ? " · " + esc(book.name_en) : ""}${heb?.book ? ` · <span class="heb">${esc(heb.book.name_he)}</span> ${esc(heb.book.name_he_ko)}` : ""} · ${book.chapter_count}장 중 ${c}장${heMode && !heOn ? " · 히브리어 원문은 구약에만 있어요" : ""}</div>
+      <div class="eyebrow">${book.testament}${(lang === "en" || lang === "both") && book.name_en ? " · " + esc(book.name_en) : ""}${heb?.book ? ` · <span class="heb">${esc(heb.book.name_he)}</span> ${esc(heb.book.name_he_ko)}` : ""} · ${book.chapter_count}장 중 ${c}장${heMode && !heOn ? " · 히브리어 원문은 구약에만 있어요" : ""}${heb?.nt ? " · 히브리어: 델리치 번역(모음 없는 본문)" : ""}</div>
       <button class="title-btn" aria-expanded="false" aria-controls="chapGrid" title="장 선택">
         <h1>${esc(book.name)} ${c}장</h1><span class="caret">▼</span>
       </button>

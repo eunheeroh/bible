@@ -1,7 +1,7 @@
 // 서비스 워커 — 앱 설치(PWA/APK)와 오프라인 지원
 // 화면 파일: 미리 저장해 두고 먼저 꺼내 씀(cache-first), 새 버전은 뒤에서 받아 둠
 // 성경 데이터(/api/*): 인터넷 우선, 끊기면 전에 읽었던 내용을 보여 줌(network-first)
-const VERSION = "bible-v4";
+const VERSION = "bible-v5";
 const SHELL = [
   "/", "/index.html", "/style.css", "/app.js", "/study.js", "/hebrew.js", "/atlas-data.js", "/atlas.js",
   "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png",

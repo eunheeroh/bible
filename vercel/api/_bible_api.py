@@ -29,6 +29,12 @@ META = {k: _meta[k] for k in ("version", "license", "attribution", "note", "stat
 META["english"] = "King James Version (KJV, 1769) · Public Domain" if HAS_EN else None
 META["hebrew"] = ("Westminster Leningrad Codex (Public Domain) · 원형·문법: Open Scriptures Hebrew Bible (CC BY 4.0) · "
                   "사전: Strong's Hebrew Dictionary, OSHB HebrewLexicon (CC BY 4.0)") if HAS_HE else None
+META["hebrew_nt"] = None
+if HAS_HE:   # 신약 히브리어 번역(델리치)이 DB에 들어 있으면
+    with sqlite3.connect(f"file:{HEB_PATH.as_posix()}?mode=ro", uri=True) as _c:
+        if _c.execute("SELECT 1 FROM sqlite_master WHERE name='nt_words'").fetchone():
+            META["hebrew_nt"] = "신약: Franz Delitzsch 히브리어 번역 (eBible.org, Public Domain) · 원형·문법·모음은 구약에서 추정"
+    _c.close()
 del _meta, _meta_file
 
 
@@ -228,16 +234,27 @@ def heb_db():
     return conn
 
 
-def _heb_pack(c, where, args):
-    """조건에 맞는 절들의 낱말 + 한국어/영어 본문 + 쓰인 낱말의 사전 항목"""
+def _heb_has_nt(c):
+    return c.execute("SELECT 1 FROM sqlite_master WHERE name='nt_words'").fetchone() is not None
+
+
+def _heb_pack(c, where, args, nt=False):
+    """조건에 맞는 절들의 낱말 + 한국어/영어 본문 + 쓰인 낱말의 사전 항목
+    구약: 낱말 = [본문, 뒤표시, 스트롱, 원형, 문법]
+    신약(델리치 번역, 모음 없음): 위 + [추정한 모음 붙인 꼴, 추정 방법(0 못 찾음 1 같은 철자 2 접두어 뗌 3 사전형)]"""
     verses, order, strongs = {}, [], set()
-    for r in c.execute(f"SELECT book_order, chapter, verse, text, after, strong, lemma, morph FROM words "
-                       f"WHERE {where} ORDER BY id", args):
+    if nt and not _heb_has_nt(c):
+        return [], {}
+    cols = "book_order, chapter, verse, text, after, strong, lemma, morph" + (", pointed, match" if nt else "")
+    for r in c.execute(f"SELECT {cols} FROM {'nt_words' if nt else 'words'} WHERE {where} ORDER BY id", args):
         key = (r["book_order"], r["chapter"], r["verse"])
         if key not in verses:
             verses[key] = []
             order.append(key)
-        verses[key].append([r["text"], r["after"], r["strong"], r["lemma"], r["morph"]])
+        w = [r["text"], r["after"], r["strong"], r["lemma"], r["morph"]]
+        if nt:
+            w += [r["pointed"], r["match"]]
+        verses[key].append(w)
         if r["strong"]:
             strongs.add(r["strong"])
     out = []
@@ -245,8 +262,8 @@ def _heb_pack(c, where, args):
         ko = c.execute("SELECT text FROM ko.verses WHERE book_order=? AND chapter=? AND verse=?", (b, ch, v)).fetchone()
         en = c.execute("SELECT text FROM en.verses WHERE book_order=? AND chapter=? AND verse=?",
                        (b, ch, v)).fetchone() if HAS_EN else None
-        wlc = c.execute("SELECT wlc_chapter, wlc_verse FROM verse_map WHERE book_order=? AND chapter=? AND verse=?",
-                        (b, ch, v)).fetchone()
+        wlc = None if nt else c.execute("SELECT wlc_chapter, wlc_verse FROM verse_map "
+                                        "WHERE book_order=? AND chapter=? AND verse=?", (b, ch, v)).fetchone()
         out.append({"book_order": b, "chapter": ch, "verse": v, "words": verses[(b, ch, v)],
                     "text": ko[0] if ko else "", "en": en[0] if en else "",
                     "wlc": f"{wlc[0]}:{wlc[1]}" if wlc else None})
@@ -261,7 +278,8 @@ def _heb_pack(c, where, args):
 
 
 def api_hebrew(q):
-    """/api/hebrew?book=1&chapter=1  또는  /api/hebrew?refs=1:1:1,5:6:4 (개역한글 장·절 번호)"""
+    """/api/hebrew?book=1&chapter=1  또는  /api/hebrew?refs=1:1:1,43:3:16 (개역한글 장·절 번호)
+    구약 1~39권은 히브리어 원문(WLC), 신약 40~66권은 델리치 히브리어 번역(nt: true)"""
     if not HAS_HE:
         return {"error": "히브리어 데이터가 없습니다 (python build_hebrew.py)"}, 404
     with heb_db() as c:
@@ -273,17 +291,18 @@ def api_hebrew(q):
                     refs.append(tuple(int(x) for x in bits))
             verses, lex = [], {}
             for ref in refs:
-                v, l = _heb_pack(c, "book_order=? AND chapter=? AND verse=?", ref)
-                verses += v
+                v, l = _heb_pack(c, "book_order=? AND chapter=? AND verse=?", ref, nt=ref[0] > 39)
+                verses += [dict(x, nt=ref[0] > 39) for x in v]
                 lex.update(l)
             return {"verses": verses, "lex": lex}
         book = int(q.get("book", ["1"])[0])
         chapter = int(q.get("chapter", ["1"])[0])
+        nt = book > 39
         b = c.execute("SELECT * FROM books WHERE book_order=?", (book,)).fetchone()
-        if not b:
-            return {"error": "히브리어 본문은 구약(1~39권)에만 있습니다"}, 404
-        verses, lex = _heb_pack(c, "book_order=? AND chapter=?", (book, chapter))
-        return {"book": dict(b), "chapter": chapter, "verses": verses, "lex": lex}
+        if not b or (nt and not _heb_has_nt(c)):
+            return {"error": "이 책은 히브리어 본문이 없습니다"}, 404
+        verses, lex = _heb_pack(c, "book_order=? AND chapter=?", (book, chapter), nt=nt)
+        return {"book": dict(b, nt=nt), "chapter": chapter, "verses": verses, "lex": lex, "nt": nt}
 
 
 def api_hebword(q):
