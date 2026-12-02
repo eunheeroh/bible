@@ -335,7 +335,7 @@ async function viewRead(b, c, v) {
         hw ? `<span class="he heb" dir="rtl" lang="he">${hebVerseHtml(hw)}</span>` : ""}</p>`;
     }).join("")}</div>`;
   const atEnd = openAtEnd; openAtEnd = false;
-  let pf = null, total = 1, landscape = true, verseFirstPage = new Map();
+  let pf = null, total = 1, landscape = true, verseFirstPage = new Map(), builtW = 0;
   const GAP = 40;
 
   const build = (startVerse, toEnd = false) => {
@@ -346,7 +346,8 @@ async function viewRead(b, c, v) {
     host.id = "book";
     bible.appendChild(host);
 
-    const avail = bible.clientWidth - 10;
+    builtW = bible.clientWidth;
+    const avail = builtW - 10;
     landscape = avail >= 760;
     const pageW = Math.floor(landscape ? avail / 2 : avail);
     const pageH = Math.round(Math.max(420, Math.min(1080, innerHeight - (landscape ? 240 : 290))));
@@ -432,6 +433,22 @@ async function viewRead(b, c, v) {
     }
   };
   relayout = () => build(currentVerse());
+  // 책 영역 너비가 바뀌면(스크롤바가 생기거나 없어질 때 등 창 크기는 그대로여도) 책을 다시 맞춤.
+  // 안 그러면 두 쪽이 안 들어간다고 보고 한 쪽만 보여 줌. 너무 자주 되풀이되지 않게 2초에 3번까지만.
+  let rebuilds = [], roT = 0;
+  const ro = new ResizeObserver(() => {
+    if (!bible.isConnected) return ro.disconnect();
+    if (Math.abs(bible.clientWidth - builtW) < 2) return;
+    clearTimeout(roT);
+    roT = setTimeout(() => {
+      const now = Date.now();
+      rebuilds = rebuilds.filter((t) => now - t < 2000);
+      if (rebuilds.length >= 3 || !bible.isConnected || Math.abs(bible.clientWidth - builtW) < 2) return;
+      rebuilds.push(now);
+      relayout?.();
+    }, 120);
+  });
+  ro.observe(bible);
   main.querySelectorAll(".book-nav .turn").forEach((btn) => (btn.onclick = () => turnPage(+btn.dataset.d)));
   let wheelLock = 0;
   bible.addEventListener("wheel", (e) => {
