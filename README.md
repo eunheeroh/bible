@@ -79,7 +79,7 @@ python server.py        # → http://localhost:8000
 Windows에서는 `run.bat`을 더블클릭해도 됩니다.
 
 - `server.py` — `krv_bible.db`(SQLite)를 읽어 JSON API 제공, `krv_bible.json`에서 버전·출처 정보 로드
-  - `/api/books`, `/api/chapter?book=43&chapter=3`, `/api/search?q=사랑&testament=신약&book=43&page=1`, `/api/random`, `/api/meta`
+  - `/api/books`, `/api/chapter?book=43&chapter=3`, `/api/search?q=사랑&testament=신약&book=43&page=1`, `/api/random`, `/api/meta`, 히브리어 `/api/hebrew` · `/api/hebword` · `/api/hebvocab`
 - `static/` — 화면(HTML/CSS/JS). 권·장 읽기, 본문 검색(구약/신약/권별 필터), `요 3:16`·`창 1` 같은 바로가기, 구절 선택 후 복사·책갈피·링크, 글자 크기, 다크 모드
 
 ### 영어 성경 (KJV)
@@ -88,6 +88,50 @@ Windows에서는 `run.bat`을 더블클릭해도 됩니다.
 - 다시 만들려면: `python build_kjv.py` (인터넷에서 받아 생성)
 - 화면 오른쪽 위 **한 / EN / 한/EN** 버튼으로 한국어 · 영어 · 한영 대조를 바꿉니다. 영어 단어로 검색하면 영어 본문에서 찾습니다.
 - 번역본마다 절 나눔이 다른 곳(삼상 30장, 시 72편, 아 6장, 고후 13장, 요삼 1장)은 같은 절 번호끼리 짝지어 보여 줍니다.
+
+### 히브리어 구약 원문 (`hebrew_bible.db`)
+
+- 구약 39권 23,139절, **낱말 305,507개**. 낱말마다 원형(스트롱 번호)과 문법 분석이 붙어 있습니다.
+- 출처: [Open Scriptures Hebrew Bible](https://github.com/openscriptures/morphhb) — Westminster Leningrad Codex 본문(퍼블릭 도메인),
+  원형·문법 분석 **CC BY 4.0**. 사전은 Strong's Hebrew Dictionary([OSHB HebrewLexicon](https://github.com/openscriptures/HebrewLexicon), CC BY 4.0)
+- 한국어 뜻: `hebrew_glosses_ko.tsv` — 자주 나오는 낱말 520개(구약 본문 낱말의 약 75%)를 이 앱을 위해 새로 적음. 고치거나 늘린 뒤 다시 만들면 됩니다.
+- 다시 만들려면: `python build_hebrew.py` (인터넷에서 받아 생성)
+- 히브리어 성경은 장·절 번호가 조금 다른 곳(시편 표제, 말라기 4장 등)이 있어, OSHB의 VerseMap으로 **개역한글/KJV 번호에 맞춰** 저장했습니다. 그래서 `book_order·chapter·verse` 로 바로 JOIN 됩니다. 원래 번호는 `verse_map` 테이블에 있습니다.
+
+```
+books(book_order PK, osis, name_he, name_he_ko)
+words(id PK, book_order, chapter, verse, word_no, text, after, strong, lemma, morph)
+lexicon(strong PK, lemma, xlit, pron, pos, lang, def, usage, ko, count)
+verse_map(book_order, chapter, verse, wlc_chapter, wlc_verse)
+```
+
+```sql
+-- 창세기 1:1 낱말과 뜻
+SELECT w.text, l.ko, w.morph FROM words w LEFT JOIN lexicon l ON l.strong = w.strong
+WHERE book_order=1 AND chapter=1 AND verse=1 ORDER BY word_no;
+
+-- 구약에 가장 많이 나오는 동사 10개
+SELECT lemma, ko, count FROM lexicon WHERE pos='v' ORDER BY count DESC LIMIT 10;
+-- → אָמַר 말하다 5308, הָיָה 있다 3560, עָשָׂה 행하다 2629 …
+
+-- '인자(헤세드)'가 나오는 구절과 개역한글 본문 (ATTACH 'krv_bible.db' AS ko)
+SELECT DISTINCT w.book_order, w.chapter, w.verse, v.text FROM words w
+JOIN ko.verses v USING (book_order, chapter, verse) WHERE w.strong = 2617;
+```
+
+### 성경으로 히브리어 공부 (`#/hebrew`)
+
+- `static/hebrew.js` — 히브리어 공부 화면과 기능
+  - **알파벳**: 22글자(끝 글자 포함)·이름·소리·숫자 값, 모음 부호 표, 글자·음절 읽기 퀴즈
+  - **구절 읽기**: 추천 구절 26개(창 1:1, 쉐마, 시 23:1, 민 6:24-26 …) 또는 아무 구약 구절. 낱말 카드마다 **한글 읽기·뜻·문법**(예: 칼 완료 3남단), 접두어(וְ 그리고, הַ 그 …)와 어미를 나눠 보여 줌. 뜻 가리고 풀기
+  - **기본 단어**: 구약에 자주 나오는 순서, 품사별 보기, 누적 비율(이름을 뺀 상위 100개 = 본문 낱말의 약 47%)
+  - **단어 퀴즈**: 상위 50/100/200/400개, 히브리어 → 뜻 / 뜻 → 히브리어, 맞힌 횟수로 익힘 표시
+  - **문법 도우미**: 접두어, 대명사 어미, 명사 성·수·연계형, 동사 일곱 줄기(빈얀), 완료/미완료/와이크톨, 문법 코드 읽는 법
+  - **내 단어장**과 **낱말 자세히**(자주 나오는 꼴, 많이 나오는 책, 나오는 구절)
+- 읽기 화면에서 오른쪽 위 언어 버튼을 **히** 로 바꾸면 구약은 한국어 아래 히브리어 원문이 나오고, 낱말을 누르면 뜻·읽기·문법 팝업이 뜹니다.
+- 한글 읽기는 모음 부호를 보고 자동으로 만든 **근사치**입니다. 하나님의 이름 יהוה 는 전통에 따라 ‘아도나이’로 읽어 줍니다.
+- 기기에 히브리어 음성(he-IL)이 있으면 🔊 로 들을 수 있습니다(Edge 브라우저 권장).
+- API: `/api/hebrew?book=1&chapter=1`, `/api/hebrew?refs=5:6:4`, `/api/hebword?s=2617`, `/api/hebvocab?limit=300`
 
 ### 책장 넘김
 

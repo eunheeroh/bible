@@ -244,7 +244,7 @@ let studyCache = null;                                   // 추천 구절 본문
 async function viewStudy(params) {
   currentBook = 0;
   renderMenu();
-  document.querySelectorAll(".nav-btn.nav-link:not(.nav-atlas)").forEach((n) => n.classList.add("current"));
+  document.querySelectorAll('.nav-btn[href="#/study"]').forEach((n) => n.classList.add("current"));
   const tab = params.get("tab") || "shadow";
   const refParam = params.get("ref") || "";
   if (!studyCache) studyCache = await api(`/api/verses?refs=${STUDY_REFS.join(",")}`);

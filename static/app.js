@@ -7,9 +7,9 @@ const ABBR = ["창","출","레","민","신","수","삿","룻","삼상","삼하",
 let BOOKS = [];
 let META = null;
 let currentBook = 0;
-// 언어: ko(한국어) · en(영어 KJV) · both(한영 대조)
+// 언어: ko(한국어) · en(영어 KJV) · both(한영 대조) · he(한국어 + 히브리어 원문, 구약만)
 let lang = "ko";
-const LANG_LABEL = { ko: "한", en: "EN", both: "한/EN" };
+const LANG_LABEL = { ko: "한", en: "EN", both: "한/EN", he: "히" };
 const bookName = (b) => (lang === "en" && b.name_en ? b.name_en : b.name);
 const chapterTitle = (c) => lang === "en" ? `Chapter ${c}` : lang === "both" ? `제 ${c} 장<span class="sub">Chapter ${c}</span>` : `제 ${c} 장`;
 // 한 절에서 보여 줄 본문 목록 (both 이면 [한국어, 영어])
@@ -50,14 +50,19 @@ $("#fontDown").onclick = () => { store.set("fs", Math.max(14, store.get("fs", 19
 function applyLang() {
   const btn = $("#langBtn");
   btn.textContent = LANG_LABEL[lang];
-  btn.title = { ko: "한국어 (클릭: 영어)", en: "English (클릭: 한영 대조)", both: "한영 대조 (클릭: 한국어)" }[lang];
+  btn.title = { ko: "한국어 (클릭: 영어)", en: "English (클릭: 한영 대조)", both: `한영 대조 (클릭: ${META?.hebrew ? "히브리어" : "한국어"})`,
+    he: "한국어 + 히브리어 원문 (클릭: 한국어)" }[lang];
   document.documentElement.lang = lang === "en" ? "en" : "ko";
 }
-$("#langBtn").onclick = () => {
-  lang = { ko: "en", en: "both", both: "ko" }[lang];
+function setLang(l) {
+  lang = l;
   store.set("lang", lang);
   applyLang();
-  toast({ ko: "한국어 (개역한글)", en: "English (KJV)", both: "한영 대조 · 개역한글 + KJV" }[lang]);
+}
+$("#langBtn").onclick = () => {
+  setLang({ ko: "en", en: "both", both: META?.hebrew ? "he" : "ko", he: "ko" }[lang]);
+  toast({ ko: "한국어 (개역한글)", en: "English (KJV)", both: "한영 대조 · 개역한글 + KJV",
+    he: "히브리어 원문 · 구약 낱말을 누르면 뜻·읽기·문법" }[lang]);
   route();
 };
 $("#themeBtn").onclick = () => {
@@ -138,6 +143,7 @@ const footer = () => META ? `<footer class="site-footer"><div class="f-inner">
     <div class="f-meta">
       <p>${esc(META.attribution)} · ${esc(META.version)}<br>${esc(META.license)}</p>
       ${META.english ? `<p>English: ${esc(META.english)}</p>` : ""}
+      ${META.hebrew ? `<p>히브리어: ${esc(META.hebrew)}</p>` : ""}
       <p>배경: David Roberts, “Jerusalem from the Mount of Olives” (1839) · The Cleveland Museum of Art · CC0</p>
     </div></div></footer>` : "";
 
@@ -152,7 +158,7 @@ async function viewHome() {
     <div class="hero daily">
       <div class="eyebrow">오늘의 말씀</div>
       ${lang !== "en" ? `<blockquote>${esc(r.text)}</blockquote>` : ""}
-      ${lang !== "ko" && r.en ? `<blockquote class="${lang === "en" ? "" : "en"}">${esc(r.en)}</blockquote>` : ""}
+      ${(lang === "en" || lang === "both") && r.en ? `<blockquote class="${lang === "en" ? "" : "en"}">${esc(r.en)}</blockquote>` : ""}
       <div class="ref"><span>${esc(bookName(bookBy(r.book_order)))} ${r.chapter}:${r.verse}</span>
         <a href="#/read/${r.book_order}/${r.chapter}/${r.verse}">본문에서 읽기 →</a></div>
     </div>
@@ -160,6 +166,8 @@ async function viewHome() {
       <span><b>성경탐험 · 지도 · 인물 · 역사</b><small>성경 속 장소와 인물, 창조부터 초대 교회까지의 이야기 흐름</small></span><span class="sp-go">→</span></a>
     ${META.english ? `<a class="study-promo" href="#/study"><span class="sp-icon">Aa</span>
       <span><b>성경으로 영어 공부</b><small>듣고 따라 말하기 · 받아쓰기 · 빈칸 채우기 · KJV 고어 단어장</small></span><span class="sp-go">→</span></a>` : ""}
+    ${META.hebrew ? `<a class="study-promo heb-promo" href="#/hebrew"><span class="sp-icon">א</span>
+      <span><b>성경으로 히브리어 공부</b><small>알파벳 · 구약 원문 낱말별 뜻·읽기·문법 · 자주 나오는 단어 · 단어 퀴즈</small></span><span class="sp-go">→</span></a>` : ""}
     ${lastBook ? `<a class="continue" href="#/read/${last.b}/${last.c}"><span>이어 읽기</span><b>${esc(lastBook.name)} ${last.c}장 →</b></a>` : ""}
     <div class="section-title"><span>구약</span><span>39권</span></div><div class="book-grid">${grid("구약")}</div>
     <div class="section-title"><span>신약</span><span>27권</span></div><div class="book-grid">${grid("신약")}</div>
@@ -174,7 +182,19 @@ async function viewRead(b, c, v) {
   currentBook = b;
   renderMenu();
 
-  const data = await api(`/api/chapter?book=${b}&chapter=${c}`);
+  const heMode = lang === "he" && !!META?.hebrew;
+  const heOn = heMode && book.testament === "구약";
+  const [data, heb] = await Promise.all([
+    api(`/api/chapter?book=${b}&chapter=${c}`),
+    heOn ? api(`/api/hebrew?book=${b}&chapter=${c}`).catch(() => null) : null,
+  ]);
+  const heWords = new Map();                             // 절 번호 → 히브리어 낱말들
+  if (heb?.verses) {
+    hebKeepLex(heb.lex);
+    heb.verses.forEach((x) => heWords.set(x.verse, x.words));
+    heb.verses.forEach((x) => { if (!data.verses.some((y) => y.verse === x.verse)) data.verses.push({ verse: x.verse, text: "", en: "" }); });
+    data.verses.sort((x, y) => x.verse - y.verse);
+  }
   const prev = c > 1 ? [b, c - 1] : b > 1 ? [b - 1, bookBy(b - 1).chapter_count] : null;
   const next = c < book.chapter_count ? [b, c + 1] : b < 66 ? [b + 1, 1] : null;
   const pagerLink = (p, cls, label) => p
@@ -185,7 +205,7 @@ async function viewRead(b, c, v) {
 
   main.innerHTML = `<div class="wrap wide">
     <div class="reader-head">
-      <div class="eyebrow">${book.testament}${lang !== "ko" && book.name_en ? " · " + esc(book.name_en) : ""} · ${book.chapter_count}장 중 ${c}장</div>
+      <div class="eyebrow">${book.testament}${(lang === "en" || lang === "both") && book.name_en ? " · " + esc(book.name_en) : ""}${heb?.book ? ` · <span class="heb">${esc(heb.book.name_he)}</span> ${esc(heb.book.name_he_ko)}` : ""} · ${book.chapter_count}장 중 ${c}장${heMode && !heOn ? " · 히브리어 원문은 구약에만 있어요" : ""}</div>
       <button class="title-btn" aria-expanded="false" aria-controls="chapGrid" title="장 선택">
         <h1>${esc(book.name)} ${c}장</h1><span class="caret">▼</span>
       </button>
@@ -213,7 +233,7 @@ async function viewRead(b, c, v) {
         <select id="ttsRate" title="읽는 속도" aria-label="읽는 속도">
           ${[0.8, 1, 1.2, 1.5].map((r) => `<option value="${r}" ${r === tts.rate ? "selected" : ""}>${r}x</option>`).join("")}
         </select>
-        ${lang !== "ko" ? `<select id="ttsVoice" class="tts-voice" title="영어 목소리" aria-label="영어 목소리"></select>` : ""}
+        ${lang === "en" || lang === "both" ? `<select id="ttsVoice" class="tts-voice" title="영어 목소리" aria-label="영어 목소리"></select>` : ""}
         <span class="tts-status" id="ttsStatus"></span>
       </span>` : ""}
     </div>
@@ -246,6 +266,11 @@ async function viewRead(b, c, v) {
   const bible = $("#bible");
   bible.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]), true);
   bible.addEventListener("click", (e) => {
+    const hw = e.target.closest(".hw");                 // 히브리어 낱말 → 뜻·읽기·문법 팝업
+    if (hw && !(downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6)) {
+      openHebPop(hw, `${book.name} ${c}:${hw.closest(".v")?.dataset.v || ""}`);
+      return;
+    }
     const w = e.target.closest(".w");                   // 영어 단어 → 발음·뜻 팝업
     if (w && !(downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6)) {
       openWordPop(w, `${book.name_en || book.name} ${c}:${w.closest(".v")?.dataset.v || ""}`);
@@ -300,12 +325,14 @@ async function viewRead(b, c, v) {
   };
 
   // ----- 책 만들기 (StPageFlip) -----
-  const content = `<h2 class="chap-title"><small>${esc(bookName(book))}</small>${chapterTitle(c)}</h2>
+  const content = `<h2 class="chap-title"><small>${esc(bookName(book))}${heb?.book ? ` · <span class="heb">${esc(heb.book.name_he)}</span>` : ""}</small>${chapterTitle(c)}</h2>
     <div class="verses">${data.verses.map((x) => {
       const parts = verseText(x);
-      if (!parts.length) return "";
+      const hw = heWords.get(x.verse);
+      if (!parts.length && !hw) return "";
       return `<p class="v" data-v="${x.verse}"><span class="num">${x.verse}</span>${
-        parts.map((t, i) => `<span class="${i ? "en" : "t"}${lang === "en" ? " lat" : ""}">${lang === "en" || i ? wrapWords(t) : esc(t)}</span>`).join("")}</p>`;
+        parts.map((t, i) => `<span class="${i ? "en" : "t"}${lang === "en" ? " lat" : ""}">${lang === "en" || i ? wrapWords(t) : esc(t)}</span>`).join("")}${
+        hw ? `<span class="he heb" dir="rtl" lang="he">${hebVerseHtml(hw)}</span>` : ""}</p>`;
     }).join("")}</div>`;
   const atEnd = openAtEnd; openAtEnd = false;
   let pf = null, total = 1, landscape = true, verseFirstPage = new Map();
@@ -721,12 +748,15 @@ async function route() {
   let m;
   if ((m = h.match(/^\/read\/(\d+)\/(\d+)(?:\/(\d+))?/))) {
     const b = +m[1], c = +m[2], v = m[3] ? +m[3] : null;
+    const want = new URLSearchParams(h.split("?")[1] || "").get("lang");
+    if (want && LANG_LABEL[want] && want !== lang && (want !== "he" || META?.hebrew)) setLang(want);
     store.set("last", { b, c });
     return viewRead(b, c, v);
   }
   if (h.startsWith("/search?")) return viewSearch(new URLSearchParams(h.slice(8)));
   if (h.startsWith("/atlas")) return viewAtlas(new URLSearchParams(h.split("?")[1] || ""));
   if (h.startsWith("/study")) return viewStudy(new URLSearchParams(h.split("?")[1] || ""));
+  if (h.startsWith("/hebrew")) return viewHebrew(new URLSearchParams(h.split("?")[1] || ""));
   return viewHome();
 }
 
@@ -749,6 +779,9 @@ document.addEventListener("keydown", (e) => {
   if (!LANG_LABEL[lang]) lang = "ko";
   applyLang();
   [BOOKS, META] = await Promise.all([api("/api/books"), api("/api/meta")]);
+  if (lang === "he" && !META.hebrew) lang = "ko";
+  applyLang();
+  document.querySelectorAll(".nav-heb").forEach((n) => (n.hidden = !META.hebrew));
   window.addEventListener("hashchange", route);
   route();
 })();

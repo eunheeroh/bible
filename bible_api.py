@@ -1,4 +1,4 @@
-"""성경 웹앱 API — 개역한글(SQLite) + KJV(SQLite) 조회, 검색, 영어 단어 뜻
+"""성경 웹앱 API — 개역한글(SQLite) + KJV(SQLite) + 히브리어 구약(SQLite) 조회, 검색, 영어 단어 뜻, 히브리어 낱말
 로컬 서버(server.py)와 Vercel 함수(vercel/api/index.py)가 함께 씁니다. Python 표준 라이브러리만 사용.
 """
 import json
@@ -17,6 +17,8 @@ BASE = Path(os.environ.get("BIBLE_DATA_DIR") or Path(__file__).resolve().parent)
 DB_PATH = BASE / "krv_bible.db"
 KJV_PATH = BASE / "kjv_bible.db"          # 영어(KJV) — build_kjv.py 로 생성
 HAS_EN = KJV_PATH.exists()
+HEB_PATH = BASE / "hebrew_bible.db"       # 히브리어 구약(OSHB) — build_hebrew.py 로 생성
+HAS_HE = HEB_PATH.exists()
 # 쓰기 가능한 캐시 위치 (Vercel 은 /tmp 만 쓸 수 있음)
 CACHE_DIR = Path(os.environ.get("BIBLE_CACHE_DIR") or ("/tmp" if os.environ.get("VERCEL") else BASE))
 
@@ -25,6 +27,8 @@ _meta_file = BASE / "meta.json"
 _meta = json.loads((_meta_file if _meta_file.exists() else BASE / "krv_bible.json").read_text(encoding="utf-8"))
 META = {k: _meta[k] for k in ("version", "license", "attribution", "note", "stats")}
 META["english"] = "King James Version (KJV, 1769) · Public Domain" if HAS_EN else None
+META["hebrew"] = ("Westminster Leningrad Codex (Public Domain) · 원형·문법: Open Scriptures Hebrew Bible (CC BY 4.0) · "
+                  "사전: Strong's Hebrew Dictionary, OSHB HebrewLexicon (CC BY 4.0)") if HAS_HE else None
 del _meta, _meta_file
 
 
@@ -210,6 +214,129 @@ def api_meaning(q):
     return {"w": word, "ko": ko, "cached": False}
 
 
+# ---------- 히브리어 구약 (히브리어 공부용) ----------
+# hebrew_bible.db: words(낱말마다 원형·문법), lexicon(스트롱 사전 + 한국어 뜻), verse_map(히브리어 성경 장·절 번호)
+LEX_COLS = "strong, lemma, xlit, pron, pos, lang, def, ko, count"
+
+
+def heb_db():
+    conn = sqlite3.connect(f"file:{HEB_PATH.as_posix()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    conn.execute("ATTACH DATABASE ? AS ko", (f"file:{DB_PATH.as_posix()}?mode=ro",))
+    if HAS_EN:
+        conn.execute("ATTACH DATABASE ? AS en", (f"file:{KJV_PATH.as_posix()}?mode=ro",))
+    return conn
+
+
+def _heb_pack(c, where, args):
+    """조건에 맞는 절들의 낱말 + 한국어/영어 본문 + 쓰인 낱말의 사전 항목"""
+    verses, order, strongs = {}, [], set()
+    for r in c.execute(f"SELECT book_order, chapter, verse, text, after, strong, lemma, morph FROM words "
+                       f"WHERE {where} ORDER BY id", args):
+        key = (r["book_order"], r["chapter"], r["verse"])
+        if key not in verses:
+            verses[key] = []
+            order.append(key)
+        verses[key].append([r["text"], r["after"], r["strong"], r["lemma"], r["morph"]])
+        if r["strong"]:
+            strongs.add(r["strong"])
+    out = []
+    for b, ch, v in order:
+        ko = c.execute("SELECT text FROM ko.verses WHERE book_order=? AND chapter=? AND verse=?", (b, ch, v)).fetchone()
+        en = c.execute("SELECT text FROM en.verses WHERE book_order=? AND chapter=? AND verse=?",
+                       (b, ch, v)).fetchone() if HAS_EN else None
+        wlc = c.execute("SELECT wlc_chapter, wlc_verse FROM verse_map WHERE book_order=? AND chapter=? AND verse=?",
+                        (b, ch, v)).fetchone()
+        out.append({"book_order": b, "chapter": ch, "verse": v, "words": verses[(b, ch, v)],
+                    "text": ko[0] if ko else "", "en": en[0] if en else "",
+                    "wlc": f"{wlc[0]}:{wlc[1]}" if wlc else None})
+    lex = {}
+    if strongs:
+        ids = sorted(strongs)
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            for r in c.execute(f"SELECT {LEX_COLS} FROM lexicon WHERE strong IN ({','.join('?' * len(part))})", part):
+                lex[r["strong"]] = dict(r)
+    return out, lex
+
+
+def api_hebrew(q):
+    """/api/hebrew?book=1&chapter=1  또는  /api/hebrew?refs=1:1:1,5:6:4 (개역한글 장·절 번호)"""
+    if not HAS_HE:
+        return {"error": "히브리어 데이터가 없습니다 (python build_hebrew.py)"}, 404
+    with heb_db() as c:
+        if q.get("refs"):
+            refs = []
+            for part in q["refs"][0].split(",")[:60]:
+                bits = part.split(":")
+                if len(bits) == 3 and all(x.isdigit() for x in bits):
+                    refs.append(tuple(int(x) for x in bits))
+            verses, lex = [], {}
+            for ref in refs:
+                v, l = _heb_pack(c, "book_order=? AND chapter=? AND verse=?", ref)
+                verses += v
+                lex.update(l)
+            return {"verses": verses, "lex": lex}
+        book = int(q.get("book", ["1"])[0])
+        chapter = int(q.get("chapter", ["1"])[0])
+        b = c.execute("SELECT * FROM books WHERE book_order=?", (book,)).fetchone()
+        if not b:
+            return {"error": "히브리어 본문은 구약(1~39권)에만 있습니다"}, 404
+        verses, lex = _heb_pack(c, "book_order=? AND chapter=?", (book, chapter))
+        return {"book": dict(b), "chapter": chapter, "verses": verses, "lex": lex}
+
+
+def api_hebword(q):
+    """낱말 하나(스트롱 번호): 사전 항목, 자주 나오는 꼴, 나오는 구절 예시 — /api/hebword?s=7225&page=1"""
+    if not HAS_HE:
+        return {"error": "히브리어 데이터가 없습니다"}, 404
+    s = int(q.get("s", ["0"])[0])
+    page = max(1, int(q.get("page", ["1"])[0]))
+    size = 20
+    with heb_db() as c:
+        e = c.execute(f"SELECT {LEX_COLS}, usage FROM lexicon WHERE strong=?", (s,)).fetchone()
+        if not e:
+            return {"error": "사전에 없는 번호입니다"}, 404
+        forms = rows(c.execute("SELECT text, morph, COUNT(*) AS n FROM words WHERE strong=? "
+                               "GROUP BY text, morph ORDER BY n DESC LIMIT 12", (s,)))
+        books = rows(c.execute("SELECT w.book_order, b.name_he, COUNT(*) AS n FROM words w "
+                               "JOIN books b ON b.book_order=w.book_order WHERE strong=? "
+                               "GROUP BY w.book_order ORDER BY n DESC LIMIT 8", (s,)))
+        refs = c.execute("SELECT book_order, chapter, verse, MIN(word_no) AS word_no, MIN(text) AS form FROM words "
+                         "WHERE strong=? GROUP BY book_order, chapter, verse ORDER BY MIN(id) LIMIT ? OFFSET ?",
+                         (s, size, (page - 1) * size)).fetchall()
+        nverses = c.execute("SELECT COUNT(*) FROM (SELECT DISTINCT book_order, chapter, verse FROM words "
+                            "WHERE strong=?)", (s,)).fetchone()[0]
+        examples = []
+        for r in refs:
+            ko = c.execute("SELECT text FROM ko.verses WHERE book_order=? AND chapter=? AND verse=?",
+                           (r["book_order"], r["chapter"], r["verse"])).fetchone()
+            examples.append({"book_order": r["book_order"], "chapter": r["chapter"], "verse": r["verse"],
+                             "form": r["form"], "text": ko[0] if ko else ""})
+    return {"entry": dict(e), "forms": forms, "books": books, "examples": examples,
+            "verses": nverses, "page": page, "size": size}
+
+
+def api_hebvocab(q):
+    """자주 나오는 낱말 목록 (빈도순) — /api/hebvocab?limit=300&names=0
+    cover: 이 낱말까지 다 알면 구약 본문 낱말의 몇 % 를 아는지 (누적)"""
+    if not HAS_HE:
+        return {"error": "히브리어 데이터가 없습니다"}, 404
+    limit = min(2000, max(1, int(q.get("limit", ["300"])[0])))
+    names = q.get("names", ["0"])[0] == "1"
+    with heb_db() as c:
+        total = c.execute("SELECT COUNT(*) FROM words").fetchone()[0]
+        where = "" if names else "WHERE lang IS NOT 'x-pn' AND pos NOT LIKE 'n-pr%'"
+        out, acc = [], 0
+        for r in c.execute(f"SELECT {LEX_COLS} FROM lexicon {where} ORDER BY count DESC, strong LIMIT ?", (limit,)):
+            d = dict(r)
+            acc += d["count"]
+            d["def"] = (d["def"] or "")[:90]
+            d["cover"] = round(acc / total * 100, 1)
+            out.append(d)
+    return {"total_words": total, "words": out}
+
+
 ROUTES = {  # 주소 → 함수
     "/api/meta": api_meta,
     "/api/books": api_books,
@@ -218,6 +345,9 @@ ROUTES = {  # 주소 → 함수
     "/api/random": api_random,
     "/api/verses": api_verses,
     "/api/meaning": api_meaning,
+    "/api/hebrew": api_hebrew,
+    "/api/hebword": api_hebword,
+    "/api/hebvocab": api_hebvocab,
 }
 
 
